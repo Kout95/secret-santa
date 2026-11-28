@@ -338,6 +338,63 @@ test("ambiance : portée par le lien, nuit par défaut côté organisateur", () 
   assert.deepEqual(D.decodeResult(forged), { evt: "Noël", de: "Marie", a: ["Paul"] });
 });
 
+test("sécurité : noms spéciaux en JavaScript (__proto__, constructor…)", () => {
+  const cfg = {
+    participants: ["__proto__", "constructor", "toString", "hasOwnProperty", "Marie"],
+    k: 2,
+    exclusions: [{ de: "__proto__", a: "constructor", both: true }],
+    noReciprocity: false,
+  };
+  const rng = seeded(9);
+  for (let t = 0; t < 50; t++) checkRules(cfg, D.draw(cfg, { rng }));
+  assert.equal(Object.prototype.polluted, undefined);
+  const forged = Buffer.from('{"evt":"Noël","de":"Marie","a":["Paul"],"__proto__":{"polluted":1}}').toString("base64url");
+  assert.deepEqual(D.decodeResult(forged), { evt: "Noël", de: "Marie", a: ["Paul"] });
+  assert.equal({}.polluted, undefined, "pas de pollution de prototype");
+});
+
+test("sécurité : caractères invisibles et d'inversion de sens retirés des noms", () => {
+  assert.equal(D.cleanName("Ma‮rie\u0000‏"), "Marie");
+  assert.equal(D.cleanName("⁦Paul⁩​"), "Paul");
+  assert.equal(D.cleanName("‮​"), "", "un nom fait seulement d'invisibles est vide");
+  // Les émojis composés gardent leurs liants (U+200D).
+  assert.equal(D.cleanName("Famille 👨‍👩‍👧"), "Famille 👨‍👩‍👧");
+  // Un lien forgé avec des invisibles est nettoyé à l'affichage.
+  const code = Buffer.from(JSON.stringify({ evt: "No‮ël", de: "Ma‎rie", a: ["Pa⁦ul"] })).toString("base64url");
+  assert.deepEqual(D.decodeResult(code), { evt: "Noël", de: "Marie", a: ["Paul"] });
+});
+
+test("sécurité : un lien forgé hors des règles de l'organisateur est refusé", () => {
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const ok = { evt: "Noël", de: "Marie", a: ["Paul"] };
+  assert.deepEqual(D.decodeResult(enc(ok)), ok);
+  const refused = {
+    "se tirer soi-même": { ...ok, a: ["Marie"] },
+    "soi-même, autre casse": { ...ok, a: ["marie"] },
+    "doublon": { ...ok, a: ["Paul", "paul"] },
+    "trop de destinataires": { ...ok, a: Array.from({ length: D.MAX_K + 1 }, (_, i) => "P" + i) },
+    "événement trop long": { ...ok, evt: "x".repeat(D.MAX_EVENT_LENGTH + 1) },
+    "nom trop long": { ...ok, de: "x".repeat(D.MAX_NAME_LENGTH + 1) },
+    "destinataire trop long": { ...ok, a: ["x".repeat(D.MAX_NAME_LENGTH + 1)] },
+    "tableau au lieu d'objet": [ok],
+    "sel non textuel": { ...ok, s: 1 },
+  };
+  for (const [label, o] of Object.entries(refused)) assert.equal(D.decodeResult(enc(o)), null, label);
+  // Lien démesuré : refusé avant même d'être décodé.
+  const huge = enc({ ...ok, s: "x".repeat(10000) });
+  assert.ok(huge.length > D.MAX_LINK_LENGTH);
+  assert.equal(D.decodeResult(huge), null);
+  // Le plus long lien légitime possible tient dans la limite.
+  const longest = D.encodeResult({
+    evt: "É".repeat(D.MAX_EVENT_LENGTH),
+    de: "É".repeat(D.MAX_NAME_LENGTH),
+    a: Array.from({ length: D.MAX_K }, (_, i) => "É".repeat(D.MAX_NAME_LENGTH - 2) + String(i).padStart(2, "0")),
+    t: "jour",
+  });
+  assert.ok(longest.length <= D.MAX_LINK_LENGTH, `lien maximal : ${longest.length} caractères`);
+  assert.notEqual(D.decodeResult(longest), null);
+});
+
 test("doublons : la casse ne distingue pas deux noms", () => {
   assert.equal(D.nameKey("  Léa "), D.nameKey("léa"));
   assert.equal(D.nameKey("Léa"), D.nameKey("Léa"), "forme décomposée = forme composée");

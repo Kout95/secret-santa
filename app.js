@@ -6,7 +6,7 @@ document.addEventListener("alpine:init", () => {
   "use strict";
   const S = window.SousLeSapin;
   const STORAGE_KEY = "sous-le-sapin:saisie:v1";
-  const MAX_K = 10;
+  const MAX_K = S.MAX_K;
 
   /* ---------------- Stockage de la saisie (jamais du résultat) ---------------- */
 
@@ -93,6 +93,7 @@ document.addEventListener("alpine:init", () => {
     exclusions: [],
     noReciprocity: false,
     ambiance: S.AMBIANCES[0], // « nuit » par défaut
+    maxK: MAX_K,
 
     newName: "",
     nameError: "",

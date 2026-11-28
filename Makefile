@@ -15,7 +15,7 @@ ALPINE_SHA256 := 3ed1eed252488921df65e363d6715deb04d7f92aaedb9e52199fdf73cb1e0ad
 
 SCREENSHOT_DIR ?= screenshots
 SITE_DIR ?= _site
-SITE_FILES := index.html tirage.html app.js decor.js draw.js styles.css vendor
+SITE_FILES := index.html tirage.html theme-init.js app.js decor.js draw.js styles.css vendor
 
 .DEFAULT_GOAL := help
 .PHONY: help setup doctor dev test test-unit test-browser screenshots site vendor clean

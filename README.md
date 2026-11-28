@@ -57,6 +57,16 @@ La partie après le `#` n'est jamais envoyée au serveur : GitHub Pages ne voit 
 
 **Ce qui ne l'est pas.** L'encodage empêche de lire un lien d'un coup d'œil, mais ce n'est pas du chiffrement. Quelqu'un qui met la main sur le lien complet d'un autre participant (message transféré, écran partagé, téléphone prêté) peut le décoder et lire son tirage, même sans cliquer sur « Révéler ». Il faut donc envoyer chaque lien à son seul destinataire, en message privé.
 
+## Sécurité
+
+- **Pas d'injection de HTML.** Les noms et le nom de l'événement, qu'ils viennent de la saisie ou d'un lien, sont toujours affichés comme du texte (`x-text` d'Alpine), jamais comme du HTML.
+- **Politique de sécurité du contenu (CSP)** sur les deux pages : scripts de l'origine du site uniquement, aucun script ni style en ligne, aucune requête réseau depuis le code (`connect-src 'none'`), images limitées au site. Un script ou une image injectés seraient bloqués, ce que vérifient les tests. `'unsafe-eval'` reste nécessaire à Alpine, qui évalue les expressions écrites dans les attributs du HTML ; aucune donnée saisie ne passe par là.
+- **Liens forgés.** Un lien n'est accepté que s'il respecte les règles de la page de l'organisateur : longueurs maximales, au plus 10 destinataires, ni doublon ni soi-même, 4 096 caractères au plus. Les caractères invisibles et d'inversion de sens sont retirés de tous les noms, pour qu'un nom ne puisse pas s'afficher à la place d'un autre.
+- **Noms piégés.** Un participant nommé `__proto__` ou `constructor` est un participant comme un autre (objets sans prototype).
+- **Référent.** `no-referrer` sur les deux pages. De toute façon, la partie après le `#` n'est jamais transmise, ni au serveur ni dans l'en-tête `Referer`.
+- **Chaîne de déploiement.** Alpine est copié dans le dépôt et vérifié par empreinte SHA-256. Les actions GitHub sont épinglées par empreinte de commit, avec Dependabot pour les mises à jour. Le workflow a des droits minimaux (lecture seule pour les tests), seule la branche `main` peut déployer, et seuls les fichiers du site sont publiés.
+- **Limites connues.** Un lien n'est pas signé : quelqu'un peut fabriquer un faux lien « Tirage de Paul » et l'envoyer à Paul. Les liens font donc foi parce qu'ils viennent de l'organisateur. GitHub Pages ne permet pas d'envoyer d'en-têtes HTTP ; la protection contre l'affichage du site dans un cadre (`frame-ancestors`) n'est donc pas possible, sans grand enjeu ici. Enfin, les polices chargées depuis Google Fonts transmettent l'adresse IP des visiteurs à Google.
+
 ## Développement
 
 Le site est fait de HTML, CSS et JavaScript écrits à la main, sans étape de build. La seule bibliothèque est [Alpine.js](https://alpinejs.dev/) 3.14.9, copiée dans `vendor/` et vérifiée par empreinte SHA-256. Node ne sert qu'aux tests et au serveur de développement.
@@ -86,6 +96,7 @@ Les tests des pages pilotent un vrai Chrome headless. Ils vérifient le parcours
 | `draw.js` | logique du tirage : faisabilité, tirage, vérification, encodage des liens. Utilisé par les deux pages et par les tests |
 | `app.js` | composants Alpine des deux pages |
 | `decor.js` | guirlande, branches et symboles SVG dessinés en code, thème jour / nuit |
+| `theme-init.js` | thème appliqué avant le premier affichage (sans script en ligne, pour la CSP) |
 | `styles.css` | styles communs, thème « nuit de Noël », neige en CSS |
 | `vendor/` | Alpine.js |
 | `scripts/serve.js` | serveur statique de développement, aussi utilisé par les tests |

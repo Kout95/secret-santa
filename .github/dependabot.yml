@@ -1,0 +1,8 @@
+# Les actions du workflow sont épinglées par empreinte de commit :
+# Dependabot propose une pull request quand une nouvelle version sort.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

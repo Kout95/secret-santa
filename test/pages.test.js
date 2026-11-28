@@ -121,6 +121,18 @@ async function openPage(browser, { width = 1280, height = 900, mobile = false, r
   await send("Page.enable");
   await send("Runtime.enable");
   await send("Log.enable");
+  // Toute violation de la CSP devient une erreur de test (le relais survit aux navigations).
+  await send("Runtime.addBinding", { name: "__cspViolation" });
+  browser.listeners.push((msg) => {
+    if (msg.sessionId === sessionId && msg.method === "Runtime.bindingCalled" && msg.params.name === "__cspViolation") {
+      errors.push("CSP : " + msg.params.payload);
+    }
+  });
+  await send("Page.addScriptToEvaluateOnNewDocument", {
+    source:
+      "document.addEventListener('securitypolicyviolation', (e) => " +
+      "window.__cspViolation(e.violatedDirective + ' ' + (e.blockedURI || 'inline') + ' ' + (e.sourceFile || '') + ':' + e.lineNumber));",
+  });
   await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile });
   await send("Emulation.setEmulatedMedia", {
     features: [
@@ -398,6 +410,26 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     await page.evaluate((u) => (location.hash = u.split("#")[1]), links[0].url);
     await page.waitFor(() => document.querySelector(".pour"), "lecture après hashchange");
     assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+
+  await t.test("CSP : un script injecté dans la page ne s'exécute pas", async () => {
+    const page = await openPage(browser);
+    await page.goto(links[0].url);
+    const ran = await page.evaluate(async () => {
+      window.__injecte = false;
+      const s = document.createElement("script");
+      s.textContent = "window.__injecte = true";
+      document.body.appendChild(s);
+      const img = document.createElement("img");
+      img.src = "https://exemple.invalid/pixel.png"; // fuite vers un serveur tiers
+      document.body.appendChild(img);
+      await new Promise((r) => setTimeout(r, 200));
+      return window.__injecte;
+    });
+    assert.equal(ran, false, "le script en ligne a été exécuté");
+    assert.ok(page.errors.some((e) => e.startsWith("CSP : script-src")), "violation script-src signalée");
+    assert.ok(page.errors.some((e) => e.startsWith("CSP : img-src")), "violation img-src signalée");
     await page.close();
   });
 

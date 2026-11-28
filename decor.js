@@ -101,7 +101,7 @@
   }
 
   const SPRITE = `
-    <svg xmlns="${NS}" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <svg xmlns="${NS}" width="0" height="0" class="sprite" aria-hidden="true" focusable="false">
       <defs>
         <g id="bras">
           <path d="M0 0V-11M0-7.5l-3.2-3.2M0-7.5l3.2-3.2M0-3.8l-2.4-2.4M0-3.8l2.4-2.4"/>

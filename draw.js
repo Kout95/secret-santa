@@ -15,14 +15,27 @@
 
   const MAX_EVENT_LENGTH = 60;
   const MAX_NAME_LENGTH = 40;
+  const MAX_K = 10;
+  const MAX_LINK_LENGTH = 4096; // partie après le # ; un vrai lien en fait quelques centaines
   const AMBIANCES = ["nuit", "jour"]; // la première est l'ambiance par défaut
 
   /* ------------------------------------------------------------------ */
   /* Noms                                                                */
   /* ------------------------------------------------------------------ */
 
+  /**
+   * Retire les caractères de contrôle, invisibles et d'inversion de sens (qui
+   * permettraient d'afficher un nom pour un autre), puis normalise les espaces.
+   * Les liants des émojis composés (U+200C, U+200D) sont conservés.
+   */
+  const INVISIBLE = /[\u0000-\u001f\u007f-\u009f­؜᠎​‎‏‪-‮⁠-⁤⁦-⁯﻿￹-￻]/g;
+
   function cleanName(s) {
-    return String(s == null ? "" : s).normalize("NFC").replace(/\s+/g, " ").trim();
+    return String(s == null ? "" : s)
+      .normalize("NFC")
+      .replace(INVISIBLE, "")
+      .replace(/\s+/g, " ")
+      .trim();
   }
 
   /** Clé de comparaison : deux noms qui ne diffèrent que par la casse sont des doublons. */
@@ -456,7 +469,9 @@
     const result = solve(allowed, config.k, !!config.noReciprocity, { rng, deadline });
 
     if (result.status === "found") {
-      const assignment = {};
+      // Objet sans prototype : un participant nommé « __proto__ » ou « constructor »
+      // devient une clé comme une autre.
+      const assignment = Object.create(null);
       result.out.forEach((list, i) => {
         // Ordre d'affichage mélangé : il ne trahit pas l'ordre de recherche.
         assignment[names[i]] = shuffled(list, rng).map((j) => names[j]);
@@ -520,16 +535,27 @@
     try {
       if (typeof str !== "string") return null;
       str = str.replace(/^#/, "").trim();
-      if (!str || !/^[A-Za-z0-9_-]+$/.test(str)) return null;
+      if (!str || str.length > MAX_LINK_LENGTH || !/^[A-Za-z0-9_-]+$/.test(str)) return null;
       const json = new TextDecoder("utf-8", { fatal: true }).decode(base64UrlToBytes(str));
       const data = JSON.parse(json);
-      if (!data || typeof data !== "object") return null;
-      const { evt, de, a, s } = data;
-      if (s !== undefined && typeof s !== "string") return null;
-      if (typeof evt !== "string" || !cleanName(evt)) return null;
-      if (typeof de !== "string" || !cleanName(de)) return null;
-      if (!Array.isArray(a) || a.length === 0) return null;
-      if (!a.every((x) => typeof x === "string" && cleanName(x))) return null;
+      if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+      if (data.s !== undefined && typeof data.s !== "string") return null;
+
+      // Mêmes règles que la page de l'organisateur : un lien qui ne les respecte pas
+      // n'a pas pu être produit par elle.
+      const text = (v, max) => {
+        if (typeof v !== "string") return null;
+        const c = cleanName(v);
+        return c && c.length <= max ? c : null;
+      };
+      const evt = text(data.evt, MAX_EVENT_LENGTH);
+      const de = text(data.de, MAX_NAME_LENGTH);
+      if (!evt || !de || !Array.isArray(data.a)) return null;
+      if (data.a.length === 0 || data.a.length > MAX_K) return null;
+      const a = data.a.map((x) => text(x, MAX_NAME_LENGTH));
+      if (a.some((x) => !x)) return null;
+      const keys = new Set(a.map(nameKey));
+      if (keys.size !== a.length || keys.has(nameKey(de))) return null; // doublon ou soi-même
       return AMBIANCES.includes(data.t) ? { evt, de, a, t: data.t } : { evt, de, a };
     } catch (e) {
       return null;
@@ -539,6 +565,8 @@
   return {
     MAX_EVENT_LENGTH,
     MAX_NAME_LENGTH,
+    MAX_K,
+    MAX_LINK_LENGTH,
     AMBIANCES,
     cleanName,
     nameKey,
