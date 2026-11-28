@@ -5,8 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Sous le sapin — tirage au sort des cadeaux à distance</title>
   <meta name="description" content="Organisez votre Père Noël secret à distance : saisissez les participants et les exclusions, lancez le tirage, envoyez à chacun son lien personnel.">
-  <meta name="theme-color" content="#8c1c2c" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0c182b" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#0c182b">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='10' y='29' width='44' height='29' rx='3' fill='%238c1c2c'/%3E%3Crect x='6' y='20' width='52' height='11' rx='2.5' fill='%23a3263a'/%3E%3Crect x='29' y='20' width='6' height='38' fill='%23c9973a'/%3E%3Cpath d='M32 20c-6-9-17-9-15-2 1 4 9 3 15 2zM32 20c6-9 17-9 15-2-1 4-9 3-15 2z' fill='%23c9973a'/%3E%3C/svg%3E">
   <script>
     try { var t = localStorage.getItem("sous-le-sapin:theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
@@ -31,7 +30,7 @@
   <div class="page" x-data="organisateur">
 
     <header class="entete">
-      <button type="button" class="bouton-theme" data-theme-toggle aria-label="Passer en mode nuit de Noël">
+      <button type="button" class="bouton-theme" data-theme-toggle aria-label="Passer en mode jour">
         <svg class="icone-lune" aria-hidden="true"><use href="#lune"/></svg>
         <svg class="icone-soleil" aria-hidden="true"><use href="#soleil"/></svg>
       </button>
@@ -172,6 +171,34 @@
                 <small>Si Marie offre à Paul, Paul n'offre pas à Marie.</small>
               </span>
             </label>
+          </div>
+        </section>
+
+        <!-- 6. Ambiance -->
+        <section class="etape" aria-labelledby="t-amb">
+          <span class="etape-num" aria-hidden="true">6</span>
+          <h2 id="t-amb">L'ambiance</h2>
+          <div class="etape-corps">
+            <p class="aide">L'apparence de la page que chacun découvre en ouvrant son lien.</p>
+            <fieldset class="ambiances">
+              <legend class="visuellement-cache">Ambiance des liens</legend>
+              <label class="ambiance ambiance-nuit">
+                <input type="radio" name="ambiance" value="nuit" x-model="ambiance">
+                <span class="apercu" aria-hidden="true"><svg><use href="#flocon"/></svg></span>
+                <span>
+                  <strong>Nuit de Noël</strong>
+                  <small>Bleu nuit, or et neige</small>
+                </span>
+              </label>
+              <label class="ambiance ambiance-jour">
+                <input type="radio" name="ambiance" value="jour" x-model="ambiance">
+                <span class="apercu" aria-hidden="true"><svg><use href="#cadeau"/></svg></span>
+                <span>
+                  <strong>Jour</strong>
+                  <small>Crème, rouge profond et sapin</small>
+                </span>
+              </label>
+            </fieldset>
           </div>
         </section>
 

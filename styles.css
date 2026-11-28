@@ -48,44 +48,9 @@
   --rayon: 14px;
 }
 
-/* Nuit de Noël : bleu nuit, or et neige. */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --fond: #0c182b;
-    --fond-2: #13243d;
-    --surface: #15263f;
-    --surface-2: #1b2f4d;
-    --texte: #f5ede0;
-    --texte-doux: #c5bba9;
-    --bord: #2b4163;
-    --bord-fort: #3e5a83;
-    --rouge: #e59a9a;
-    --sapin: #9fd3b5;
-    --or: #e2b65a;
-    --or-sombre: #a7802c;
-    --or-texte: #ecc876;
-    --titre: #ecc876;
-    --primaire: #e2b65a;
-    --primaire-survol: #efc977;
-    --sur-primaire: #1a1405;
-    --secondaire-texte: #ecc876;
-    --focus: #f3d58c;
-    --erreur: #f4b2b2;
-    --erreur-fond: #3a1f2c;
-    --ok: #a8dcbf;
-    --ok-fond: #17362e;
-    --paquet: #a83246;
-    --paquet-couvercle: #bf3e53;
-    --aiguille-sombre: #2f6b4e;
-    --aiguille-claire: #5c9a78;
-    --baie: #c2475a;
-    --fil: #8798b3;
-    --neige: rgba(255, 255, 255, 0.75);
-    --ombre: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 30px rgba(0, 0, 0, 0.35);
-  }
-}
-:root[data-theme="dark"] {
+/* Nuit de Noël (thème par défaut) : bleu nuit, or et neige.
+   Le mode jour ne s'applique que si on le choisit avec le bouton (data-theme="light"). */
+:root:not([data-theme="light"]) {
   color-scheme: dark;
   --fond: #0c182b;
   --fond-2: #13243d;
@@ -366,8 +331,8 @@ a {
   height: 20px;
 }
 .bouton-theme .icone-soleil { display: none; }
-:root[data-theme="dark"] .bouton-theme .icone-lune { display: none; }
-:root[data-theme="dark"] .bouton-theme .icone-soleil { display: block; }
+:root:not([data-theme="light"]) .bouton-theme .icone-lune { display: none; }
+:root:not([data-theme="light"]) .bouton-theme .icone-soleil { display: block; }
 
 .separateur {
   display: flex;
@@ -784,7 +749,7 @@ select.champ {
 .interrupteur input:checked + .piste {
   background: var(--sapin);
 }
-:root[data-theme="dark"] .interrupteur input:checked + .piste {
+:root:not([data-theme="light"]) .interrupteur input:checked + .piste {
   background: #3f8a63;
 }
 .interrupteur input:checked + .piste::after {
@@ -802,6 +767,88 @@ select.champ {
   font-weight: 400;
   color: var(--texte-doux);
   font-size: 0.95rem;
+}
+
+/* Ambiance des liens : deux cartes à choisir */
+.ambiances {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.ambiance {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 34px 12px 12px;
+  border: 1.5px solid var(--bord);
+  border-radius: 12px;
+  background: var(--surface-2);
+  font-weight: 400;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.ambiance:hover {
+  border-color: var(--bord-fort);
+}
+.ambiance input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.ambiance:has(input:checked) {
+  border-color: var(--or);
+  box-shadow: 0 0 0 1px var(--or);
+}
+.ambiance:has(input:checked)::after {
+  content: "✓";
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  color: var(--or-texte);
+  font-weight: 700;
+}
+.ambiance:has(input:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.apercu {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+}
+.apercu svg {
+  width: 24px;
+  height: 24px;
+}
+.ambiance-nuit .apercu {
+  background: #0c182b;
+  color: #e2b65a;
+  border: 1px solid #2b4163;
+}
+.ambiance-jour .apercu {
+  background: #fbf6ec;
+  border: 1px solid #e6d8bf;
+  --paquet: #8c1c2c;
+  --paquet-couvercle: #a3263a;
+  --or: #c9973a;
+  --or-sombre: #8a6416;
+}
+.ambiance strong {
+  display: block;
+}
+.ambiance small {
+  display: block;
+  color: var(--texte-doux);
+  font-size: 0.9rem;
 }
 
 /* Bloc de lancement */
@@ -1209,6 +1256,9 @@ select.champ {
   }
   .exclusion-actions .bouton {
     width: 100%;
+  }
+  .ambiances {
+    grid-template-columns: 1fr;
   }
   .lien-actions {
     width: 100%;

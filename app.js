@@ -35,6 +35,7 @@ document.addEventListener("alpine:init", () => {
         k,
         exclusions,
         noReciprocity: !!d.noReciprocity,
+        ambiance: S.AMBIANCES.includes(d.ambiance) ? d.ambiance : S.AMBIANCES[0],
       };
     } catch (e) {
       return null;
@@ -91,6 +92,7 @@ document.addEventListener("alpine:init", () => {
     k: 1,
     exclusions: [],
     noReciprocity: false,
+    ambiance: S.AMBIANCES[0], // « nuit » par défaut
 
     newName: "",
     nameError: "",
@@ -121,6 +123,7 @@ document.addEventListener("alpine:init", () => {
           k: this.k,
           exclusions: this.exclusions.map((e) => ({ de: e.de, a: e.a, both: e.both })),
           noReciprocity: this.noReciprocity,
+          ambiance: this.ambiance,
         });
       });
 
@@ -161,7 +164,7 @@ document.addEventListener("alpine:init", () => {
       return this.cleanEvt.length > 0 && this.evt.length <= S.MAX_EVENT_LENGTH;
     },
     get currentKey() {
-      return JSON.stringify([this.cleanEvt, this.drawConfig()]);
+      return JSON.stringify([this.cleanEvt, this.ambiance, this.drawConfig()]);
     },
     get stale() {
       return !!this.links && this.drawnKey !== this.currentKey;
@@ -287,11 +290,12 @@ document.addEventListener("alpine:init", () => {
         try {
           const cfg = this.drawConfig();
           const evt = this.cleanEvt;
+          const t = this.ambiance;
           const assignment = S.draw(cfg);
           // Le résultat ne sert qu'à fabriquer les liens : il n'est ni affiché ni stocké.
           this.links = cfg.participants.map((name) => ({
             name,
-            url: personalLink({ evt, de: name, a: assignment[name] }),
+            url: personalLink({ evt, de: name, a: assignment[name], t }),
             copied: false,
             shared: false,
           }));
@@ -374,6 +378,10 @@ document.addEventListener("alpine:init", () => {
       this.ouvert = false;
       this.revele = false;
       document.title = this.data ? `${this.data.evt} — Sous le sapin` : "Sous le sapin";
+      // L'ambiance choisie par l'organisateur s'applique à l'ouverture du lien.
+      if (this.data && this.data.t && window.SousLeSapinTheme) {
+        window.SousLeSapinTheme.fromLink(this.data.t === "jour" ? "light" : "dark");
+      }
     },
 
     ouvrir() {

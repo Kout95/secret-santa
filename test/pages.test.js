@@ -300,7 +300,7 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
       noReciprocity: true,
     };
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("sous-le-sapin:saisie:v1")));
-    assert.deepEqual(saved, { evt: "Noël famille Chouette", ...cfg });
+    assert.deepEqual(saved, { evt: "Noël famille Chouette", ...cfg, ambiance: "nuit" });
 
     // Tirage.
     await page.evaluate(click, "button[type=submit]");
@@ -315,6 +315,7 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
       const data = D.decodeResult(u.hash);
       assert.equal(data.evt, "Noël famille Chouette");
       assert.equal(data.de, l.name);
+      assert.equal(data.t, "nuit", "ambiance nuit par défaut");
       assignment[data.de] = data.a;
     }
     assert.deepEqual(D.validateAssignment(cfg, assignment), []);
@@ -410,18 +411,23 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     await page.close();
   });
 
-  for (const dark of [false, true]) {
-    const theme = dark ? "nuit" : "jour";
+  for (const theme of ["jour", "nuit"]) {
+    const expected = theme === "jour" ? "light" : "dark";
     await t.test(`téléphone, mode ${theme} : pas de défilement horizontal, contraste suffisant`, async () => {
-      const page = await openPage(browser, { width: 375, height: 760, mobile: true, dark });
+      // Le réglage du système est l'inverse du thème attendu : il ne doit rien changer.
+      const page = await openPage(browser, { width: 375, height: 760, mobile: true, dark: theme === "jour" });
       await page.goto(base + "index.html");
-      await page.evaluate(() => {
+      await page.evaluate((ambiance) => {
         localStorage.setItem(
           "sous-le-sapin:saisie:v1",
-          JSON.stringify({ evt: "Réveillon des cousins", participants: ["Marie", "Paul", "Léa", "Hugo", "Éloïse-Anne de La Fontaine"], k: 1, exclusions: [{ de: "Marie", a: "Paul", both: true }, { de: "Léa", a: "Hugo", both: false }], noReciprocity: false })
+          JSON.stringify({ evt: "Réveillon des cousins", participants: ["Marie", "Paul", "Léa", "Hugo", "Éloïse-Anne de La Fontaine"], k: 1, exclusions: [{ de: "Marie", a: "Paul", both: true }, { de: "Léa", a: "Hugo", both: false }], noReciprocity: false, ambiance })
         );
-      });
+        if (ambiance === "jour") localStorage.setItem("sous-le-sapin:theme", "light");
+        else localStorage.removeItem("sous-le-sapin:theme");
+      }, theme);
       await page.goto(base + "index.html");
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), expected);
+      assert.equal(await page.evaluate(() => document.querySelector(`.ambiance input:checked`).value), theme);
       assert.equal(await page.evaluate(noHorizontalScroll), true, "index : défilement horizontal");
       assert.deepEqual(await page.evaluate(contrastFailures), [], "index : contraste");
       await page.screenshot(`mobile-index-${theme}`);
@@ -430,8 +436,12 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
       assert.equal(await page.evaluate(noHorizontalScroll), true, "liens : défilement horizontal");
       assert.deepEqual(await page.evaluate(contrastFailures), [], "liens : contraste");
       await page.screenshot(`mobile-liens-${theme}`);
+      const url = await page.evaluate(() => Alpine.$data(document.querySelector("[x-data]")).links[2].url);
+      await page.evaluate(() => localStorage.removeItem("sous-le-sapin:theme"));
 
-      await page.goto(links[2].url);
+      // Le lien porte l'ambiance choisie par l'organisateur.
+      await page.goto(url);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), expected, "ambiance du lien");
       assert.equal(await page.evaluate(noHorizontalScroll), true, "tirage : défilement horizontal");
       assert.deepEqual(await page.evaluate(contrastFailures), [], "tirage : contraste");
       await page.evaluate(click, ".paquet");
@@ -444,6 +454,47 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
       await page.close();
     });
   }
+
+  await t.test("thème : nuit par défaut, choix du visiteur retenu, ambiance du lien prioritaire", async () => {
+    const page = await openPage(browser, { dark: false }); // système réglé en clair
+    const theme = () => document.documentElement.dataset.theme;
+    const saved = () => localStorage.getItem("sous-le-sapin:theme");
+    await page.goto(base + "index.html");
+    await page.evaluate(() => localStorage.removeItem("sous-le-sapin:theme"));
+    await page.goto(base + "index.html");
+    assert.equal(await page.evaluate(theme), "dark", "nuit par défaut malgré le système en clair");
+    assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), "rgb(12, 24, 43)");
+
+    // Le bouton bascule et le choix est retenu.
+    await page.evaluate(click, "[data-theme-toggle]");
+    assert.equal(await page.evaluate(theme), "light");
+    assert.equal(await page.evaluate(saved), "light");
+    await page.goto(base + "index.html");
+    assert.equal(await page.evaluate(theme), "light", "choix retenu au rechargement");
+
+    // Un lien « nuit » s'ouvre en nuit même si le visiteur préfère le jour ;
+    // basculer sur cette page ne change pas sa préférence enregistrée.
+    const nuit = D.encodeResult({ evt: "Noël", de: "Marie", a: ["Paul"], t: "nuit" });
+    await page.goto(base + "tirage.html#" + nuit);
+    assert.equal(await page.evaluate(theme), "dark");
+    await page.evaluate(click, "[data-theme-toggle]");
+    assert.equal(await page.evaluate(theme), "light");
+    assert.equal(await page.evaluate(saved), "light");
+    await page.evaluate(() => localStorage.setItem("sous-le-sapin:theme", "dark"));
+    const jour = D.encodeResult({ evt: "Noël", de: "Marie", a: ["Paul"], t: "jour" });
+    await page.goto(base + "tirage.html#" + jour);
+    assert.equal(await page.evaluate(theme), "light");
+    await page.evaluate(click, "[data-theme-toggle]");
+    assert.equal(await page.evaluate(saved), "dark", "préférence du visiteur intacte");
+
+    // Lien sans ambiance (ancien format) : préférence du visiteur, sinon nuit.
+    const ancien = Buffer.from(JSON.stringify({ evt: "Noël", de: "Marie", a: ["Paul"] })).toString("base64url");
+    await page.goto(base + "tirage.html#" + ancien);
+    assert.equal(await page.evaluate(theme), "dark");
+    await page.evaluate(() => localStorage.removeItem("sous-le-sapin:theme"));
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
 
   await t.test("bureau, mode nuit : captures", async () => {
     const page = await openPage(browser, { dark: true });

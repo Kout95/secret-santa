@@ -17,10 +17,9 @@
       return null;
     }
   }
+  /** Nuit de Noël par défaut, quel que soit le réglage du système. */
   function currentTheme() {
-    const t = document.documentElement.dataset.theme;
-    if (t === "light" || t === "dark") return t;
-    return window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    return document.documentElement.dataset.theme === "light" ? "light" : "dark";
   }
   function applyTheme(theme, persist) {
     document.documentElement.dataset.theme = theme;
@@ -40,7 +39,20 @@
   }
 
   const initial = savedTheme();
-  if (initial === "light" || initial === "dark") document.documentElement.dataset.theme = initial;
+  if (!document.documentElement.dataset.themeSource && (initial === "light" || initial === "dark")) {
+    document.documentElement.dataset.theme = initial;
+  }
+
+  /**
+   * Thème imposé par un lien de tirage (ambiance choisie par l'organisateur).
+   * Le bouton reste utilisable, mais le choix ne vaut que pour cette visite.
+   */
+  window.SousLeSapinTheme = {
+    fromLink(theme) {
+      document.documentElement.dataset.themeSource = "lien";
+      applyTheme(theme === "light" ? "light" : "dark", false);
+    },
+  };
 
   /* ---------------- Symboles SVG ---------------- */
 
@@ -160,16 +172,11 @@
     document.querySelectorAll("[data-guirlande]").forEach((el) => (el.innerHTML = garland()));
     applyTheme(currentTheme(), false);
     document.querySelectorAll("[data-theme-toggle]").forEach((btn) =>
-      btn.addEventListener("click", () => applyTheme(currentTheme() === "dark" ? "light" : "dark", true))
+      btn.addEventListener("click", () => {
+        const fromLink = document.documentElement.dataset.themeSource === "lien";
+        applyTheme(currentTheme() === "dark" ? "light" : "dark", !fromLink);
+      })
     );
-    if (window.matchMedia) {
-      matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-        if (!savedTheme()) {
-          delete document.documentElement.dataset.theme;
-          applyTheme(currentTheme(), false);
-        }
-      });
-    }
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", setup);

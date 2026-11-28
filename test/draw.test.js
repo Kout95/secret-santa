@@ -323,6 +323,21 @@ test("un participant ne peut pas reconstruire le lien d'un autre", () => {
   assert.deepEqual(marie.a, assignment.Marie);
 });
 
+test("ambiance : portée par le lien, nuit par défaut côté organisateur", () => {
+  assert.deepEqual(D.AMBIANCES, ["nuit", "jour"]);
+  for (const t of D.AMBIANCES) {
+    const code = D.encodeResult({ evt: "Noël", de: "Marie", a: ["Paul"], t });
+    assert.deepEqual(D.decodeResult(code), { evt: "Noël", de: "Marie", a: ["Paul"], t });
+    const json = JSON.parse(Buffer.from(code, "base64url").toString("utf8"));
+    assert.deepEqual(Object.keys(json), ["evt", "de", "a", "t", "s"]);
+  }
+  // Ambiance inconnue : ignorée à l'encodage comme au décodage, le lien reste lisible.
+  const unknown = D.encodeResult({ evt: "Noël", de: "Marie", a: ["Paul"], t: "arc-en-ciel" });
+  assert.deepEqual(D.decodeResult(unknown), { evt: "Noël", de: "Marie", a: ["Paul"] });
+  const forged = Buffer.from(JSON.stringify({ evt: "Noël", de: "Marie", a: ["Paul"], t: 42 })).toString("base64url");
+  assert.deepEqual(D.decodeResult(forged), { evt: "Noël", de: "Marie", a: ["Paul"] });
+});
+
 test("doublons : la casse ne distingue pas deux noms", () => {
   assert.equal(D.nameKey("  Léa "), D.nameKey("léa"));
   assert.equal(D.nameKey("Léa"), D.nameKey("Léa"), "forme décomposée = forme composée");

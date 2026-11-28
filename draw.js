@@ -15,6 +15,7 @@
 
   const MAX_EVENT_LENGTH = 60;
   const MAX_NAME_LENGTH = 40;
+  const AMBIANCES = ["nuit", "jour"]; // la première est l'ambiance par défaut
 
   /* ------------------------------------------------------------------ */
   /* Noms                                                                */
@@ -505,11 +506,16 @@
    * le lien de quelqu'un d'autre, même en essayant tous les destinataires possibles.
    */
   function encodeResult(result) {
-    const json = JSON.stringify({ evt: result.evt, de: result.de, a: result.a, s: randomSalt() });
-    return bytesToBase64Url(new TextEncoder().encode(json));
+    const data = { evt: result.evt, de: result.de, a: result.a };
+    if (AMBIANCES.includes(result.t)) data.t = result.t; // ambiance de la page du participant
+    data.s = randomSalt();
+    return bytesToBase64Url(new TextEncoder().encode(JSON.stringify(data)));
   }
 
-  /** Chaîne base64url -> { evt, de, a }, ou null si le lien est abîmé. */
+  /**
+   * Chaîne base64url -> { evt, de, a } (plus t, l'ambiance, si le lien en porte une),
+   * ou null si le lien est abîmé. Une ambiance inconnue est ignorée.
+   */
   function decodeResult(str) {
     try {
       if (typeof str !== "string") return null;
@@ -524,7 +530,7 @@
       if (typeof de !== "string" || !cleanName(de)) return null;
       if (!Array.isArray(a) || a.length === 0) return null;
       if (!a.every((x) => typeof x === "string" && cleanName(x))) return null;
-      return { evt, de, a };
+      return AMBIANCES.includes(data.t) ? { evt, de, a, t: data.t } : { evt, de, a };
     } catch (e) {
       return null;
     }
@@ -533,6 +539,7 @@
   return {
     MAX_EVENT_LENGTH,
     MAX_NAME_LENGTH,
+    AMBIANCES,
     cleanName,
     nameKey,
     joinNames,

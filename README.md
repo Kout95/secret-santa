@@ -13,11 +13,14 @@ Rien n'est envoyé à un serveur : le tirage se fait dans le navigateur de l'org
 3. choisit le nombre de tirages *k* : combien de personnes chacun doit gâter ;
 4. ajoute les exclusions (« Marie ne doit pas tirer Paul »), dans un sens ou dans les deux ;
 5. coche au besoin « Pas de réciprocité » : si Marie offre à Paul, Paul n'offre pas à Marie ;
-6. lance le tirage. La page n'affiche jamais les résultats, seulement la liste des participants avec, pour chacun, « Copier le lien » et « Partager ».
+6. choisit l'ambiance des liens : « Nuit de Noël » (par défaut) ou « Jour ». La page de chaque participant s'ouvre dans cette ambiance ;
+7. lance le tirage. La page n'affiche jamais les résultats, seulement la liste des participants avec, pour chacun, « Copier le lien » et « Partager ».
 
 La saisie est gardée dans le navigateur (`localStorage`) pour ne pas tout retaper. Le résultat du tirage ne l'est jamais : si la page est fermée, il faut refaire le tirage et renvoyer tous les liens.
 
 **Chaque participant** (`tirage.html#…`) voit le nom de l'événement, « Tirage de Marie » et un paquet cadeau. Les noms n'apparaissent qu'en ouvrant le paquet : un aperçu de lien ou une ouverture par erreur ne dévoile rien.
+
+**Thème.** Le site s'ouvre en « nuit de Noël » (bleu nuit, or, neige), quel que soit le réglage du système. Le bouton lune / soleil passe en mode jour, et ce choix est retenu dans le navigateur du visiteur. Sur la page d'un participant, l'ambiance choisie par l'organisateur l'emporte : le bouton y fonctionne, mais seulement le temps de la visite.
 
 ## Les règles du tirage
 
@@ -39,8 +42,10 @@ Le tirage lui-même est une recherche avec retour arrière dans un ordre mélang
 Le résultat de chaque personne est placé après le `#` de son lien, encodé en base64url d'un JSON UTF-8 :
 
 ```json
-{"evt":"Noël famille Chouette","de":"Marie","a":["Paul","Léa"],"s":"q3V8…"}
+{"evt":"Noël famille Chouette","de":"Marie","a":["Paul","Léa"],"t":"nuit","s":"q3V8…"}
 ```
+
+`t` est l'ambiance de la page (`nuit` ou `jour`), `s` un sel aléatoire (voir plus bas). Un lien sans ces deux champs reste lisible.
 
 La partie après le `#` n'est jamais envoyée au serveur : GitHub Pages ne voit passer que `tirage.html`.
 
