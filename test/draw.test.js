@@ -395,6 +395,98 @@ test("sécurité : un lien forgé hors des règles de l'organisateur est refusé
   assert.notEqual(D.decodeResult(longest), null);
 });
 
+/* ---------------- Sauvegarde de l'organisateur ---------------- */
+
+function sampleCodes(t = "nuit") {
+  const evt = "Noël famille Chouette";
+  const participants = ["Marie", "Paul", "Léa", "Hugo", "Éloïse"];
+  const assignment = D.draw({ participants, k: 2, exclusions: [], noReciprocity: false });
+  return participants.map((p) => D.encodeResult({ evt, de: p, a: assignment[p], t }));
+}
+
+test("sauvegarde sans mot de passe : mêmes liens, au caractère près", async () => {
+  const codes = sampleCodes("jour");
+  const backup = await D.createBackup(codes);
+  assert.match(backup, /^[A-Za-z0-9_-]+$/);
+  assert.equal(D.backupNeedsPassword(backup), false);
+  const r = await D.readBackup(backup);
+  assert.equal(r.status, "ok");
+  assert.equal(r.evt, "Noël famille Chouette");
+  assert.equal(r.t, "jour");
+  assert.deepEqual(r.codes.map((c) => c.code), codes, "liens reconstruits identiques");
+  assert.deepEqual(r.codes.map((c) => c.name), ["Marie", "Paul", "Léa", "Hugo", "Éloïse"]);
+});
+
+test("sauvegarde avec mot de passe : chiffrée, inutilisable sans le bon mot de passe", async () => {
+  const codes = sampleCodes();
+  const backup = await D.createBackup(codes, { password: "Sapin-2026 ❄" });
+  assert.equal(D.backupNeedsPassword(backup), true);
+  assert.deepEqual(await D.readBackup(backup), { status: "password" });
+  assert.deepEqual(await D.readBackup(backup, { password: "sapin-2026 ❄" }), { status: "wrong-password" });
+  const r = await D.readBackup(backup, { password: "Sapin-2026 ❄" });
+  assert.equal(r.status, "ok");
+  assert.deepEqual(r.codes.map((c) => c.code), codes);
+  // Rien de lisible dans la sauvegarde chiffrée.
+  const raw = Buffer.from(backup, "base64url");
+  for (const word of ["Marie", "Paul", "Noël", "Chouette"]) assert.ok(!raw.includes(Buffer.from(word)), word);
+  // Deux sauvegardes du même tirage diffèrent (sel et IV aléatoires).
+  assert.notEqual(await D.createBackup(codes, { password: "Sapin-2026 ❄" }), backup);
+});
+
+test("sauvegarde : modifiée, abîmée ou forgée, elle est refusée sans exception", async () => {
+  const codes = sampleCodes();
+  const sealed = await D.createBackup(codes, { password: "secret" });
+  const bytes = Buffer.from(sealed, "base64url");
+  bytes[bytes.length - 1] ^= 1; // un bit change dans le chiffré
+  assert.equal((await D.readBackup(bytes.toString("base64url"), { password: "secret" })).status, "wrong-password");
+  const header = Buffer.from(sealed, "base64url");
+  header[1] = 0; // se faire passer pour une sauvegarde en clair
+  assert.equal((await D.readBackup(header.toString("base64url"))).status, "invalid");
+
+  const clear = await D.createBackup(codes);
+  const pack = async (obj) => {
+    const z = require("node:zlib").deflateRawSync(Buffer.from(JSON.stringify(obj)));
+    return Buffer.concat([Buffer.from([1, 0]), z]).toString("base64url");
+  };
+  const s = D.randomSalt();
+  const bad = {
+    "doublon": { evt: "Noël", p: [["Marie", ["Paul"], s], ["marie", ["Paul"], s]] },
+    "se tire soi-même": { evt: "Noël", p: [["Marie", ["Marie"], s]] },
+    "sel absent": { evt: "Noël", p: [["Marie", ["Paul"]]] },
+    "sel invalide": { evt: "Noël", p: [["Marie", ["Paul"], "court"]] },
+    "événement trop long": { evt: "x".repeat(61), p: [["Marie", ["Paul"], s]] },
+    "liste vide": { evt: "Noël", p: [] },
+    "pas une liste": { evt: "Noël", p: "Marie" },
+  };
+  for (const [label, obj] of Object.entries(bad)) assert.equal((await D.readBackup(await pack(obj))).status, "invalid", label);
+  // Bombe de décompression : 50 Mo de zéros compressés en quelques ko.
+  const bomb = Buffer.concat([Buffer.from([1, 0]), require("node:zlib").deflateRawSync(Buffer.alloc(50 << 20))]).toString("base64url");
+  assert.equal((await D.readBackup(bomb)).status, "invalid");
+  for (const junk of ["", "abc", "!!!", clear.slice(0, 10), "A".repeat(D.MAX_BACKUP_LENGTH + 1), null, 42]) {
+    assert.equal((await D.readBackup(junk)).status, "invalid", String(junk).slice(0, 12));
+  }
+});
+
+test("sauvegarde : refusée si les liens ne viennent pas d'un même tirage", async () => {
+  const a = sampleCodes();
+  const other = D.encodeResult({ evt: "Autre fête", de: "Zoé", a: ["Marie"], t: "nuit" });
+  await assert.rejects(D.createBackup([...a, other]));
+  await assert.rejects(D.createBackup([a[0], a[0]]));
+  await assert.rejects(D.createBackup([]));
+});
+
+test("sauvegarde : un participant ne peut rien en tirer à partir de son lien", async () => {
+  const codes = sampleCodes();
+  const backup = await D.createBackup(codes);
+  // Le lien de Marie ne contient rien de la sauvegarde, et inversement aucune des deux
+  // ne se déduit de l'autre : la sauvegarde contient tous les sels, le lien un seul.
+  const marie = D.parseLink(codes[0]);
+  assert.ok(!backup.includes(codes[0]));
+  assert.equal(Object.keys(marie).sort().join(), "a,de,evt,s,t");
+  assert.equal(D.decodeResult(backup), null, "une sauvegarde n'est pas un lien de participant");
+  assert.equal((await D.readBackup(codes[0])).status, "invalid", "un lien de participant n'est pas une sauvegarde");
+});
+
 test("doublons : la casse ne distingue pas deux noms", () => {
   assert.equal(D.nameKey("  Léa "), D.nameKey("léa"));
   assert.equal(D.nameKey("Léa"), D.nameKey("Léa"), "forme décomposée = forme composée");

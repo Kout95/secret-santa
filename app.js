@@ -77,11 +77,44 @@ document.addEventListener("alpine:init", () => {
     }
   }
 
-  function personalLink(payload) {
+  /** Lien personnel d'un participant, à partir de la partie après le #. */
+  function linkUrl(code) {
     const url = new URL("tirage.html", window.location.href);
     url.search = "";
-    url.hash = S.encodeResult(payload);
+    url.hash = code;
     return url.href;
+  }
+
+  /** Lien organisateur : la page d'accueil, avec la sauvegarde après le #. */
+  function orgaUrl(backup) {
+    const url = new URL("index.html", window.location.href);
+    url.search = "";
+    url.hash = "orga=" + backup;
+    return url.href;
+  }
+
+  function downloadText(filename, text) {
+    const blob = new Blob(["﻿" + text], { type: "text/plain;charset=utf-8" });
+    const href = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = href;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
+  }
+
+  function slug(text) {
+    return (
+      text
+        .normalize("NFD")
+        .replace(/[̀-ͯ]/g, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 40) || "tirage"
+    );
   }
 
   /* ---------------- Page de l'organisateur ---------------- */
@@ -107,14 +140,35 @@ document.addEventListener("alpine:init", () => {
     checking: false,
     drawing: false,
     drawError: "",
-    links: null, // en mémoire seulement : [{ name, url, copied, shared }]
+    links: null, // en mémoire seulement : [{ name, code, url, copied, shared }]
+    linksEvt: "", // nom de l'événement des liens affichés (tirage ou sauvegarde)
     drawnKey: "",
     toast: "",
     _toastTimer: null,
 
+    // Sauvegarde de l'organisateur (lien organisateur ou fichier).
+    mode: "organisation", // ou « recuperation » quand la page s'ouvre avec un lien organisateur
+    backupPassword: "",
+    backupBusy: false,
+    backupSaved: false,
+    backupError: "",
+    recovery: { state: "", raw: "", password: "", error: "", busy: false },
+
     init() {
       const saved = loadInput();
       if (saved) Object.assign(this, saved);
+
+      this.lireLienOrga();
+      window.addEventListener("hashchange", () => this.lireLienOrga());
+
+      // Les liens ne survivent pas au rechargement : on prévient tant qu'aucune
+      // sauvegarde n'a été gardée.
+      window.addEventListener("beforeunload", (e) => {
+        if (this.mode === "organisation" && this.links && !this.stale && !this.backupSaved) {
+          e.preventDefault();
+          e.returnValue = "";
+        }
+      });
 
       // Sauvegarde de la saisie à chaque modification.
       Alpine.effect(() => {
@@ -168,6 +222,7 @@ document.addEventListener("alpine:init", () => {
       return JSON.stringify([this.cleanEvt, this.ambiance, this.drawConfig()]);
     },
     get stale() {
+      if (this.mode === "recuperation") return false;
       return !!this.links && this.drawnKey !== this.currentKey;
     },
 
@@ -294,13 +349,14 @@ document.addEventListener("alpine:init", () => {
           const t = this.ambiance;
           const assignment = S.draw(cfg);
           // Le résultat ne sert qu'à fabriquer les liens : il n'est ni affiché ni stocké.
-          this.links = cfg.participants.map((name) => ({
-            name,
-            url: personalLink({ evt, de: name, a: assignment[name], t }),
-            copied: false,
-            shared: false,
-          }));
+          this.links = cfg.participants.map((name) => {
+            const code = S.encodeResult({ evt, de: name, a: assignment[name], t });
+            return { name, code, url: linkUrl(code), copied: false, shared: false };
+          });
+          this.linksEvt = evt;
           this.drawnKey = this.currentKey;
+          this.backupSaved = false;
+          this.backupError = "";
           this.$nextTick(() => {
             const el = document.getElementById("resultats");
             if (el) {
@@ -318,7 +374,128 @@ document.addEventListener("alpine:init", () => {
     },
 
     shareText() {
-      return `Ton tirage pour ${this.cleanEvt} 🎁`;
+      return `Ton tirage pour ${this.linksEvt} 🎁`;
+    },
+
+    /* ----- Sauvegarde de l'organisateur ----- */
+
+    async fabriquerLienOrga() {
+      const backup = await S.createBackup(
+        this.links.map((l) => l.code),
+        { password: this.backupPassword }
+      );
+      return orgaUrl(backup);
+    },
+
+    async copierLienOrga() {
+      if (this.backupBusy || !this.links) return;
+      this.backupBusy = true;
+      this.backupError = "";
+      try {
+        const url = await this.fabriquerLienOrga();
+        if (await copyText(url)) {
+          this.backupSaved = true;
+          this.notifier("Lien organisateur copié. Gardez-le pour vous.");
+        } else {
+          window.prompt("Copiez le lien organisateur :", url);
+          this.backupSaved = true;
+        }
+      } catch (e) {
+        this.backupError = e && e.message ? e.message : "La sauvegarde a échoué.";
+      } finally {
+        this.backupBusy = false;
+      }
+    },
+
+    async telechargerSauvegarde() {
+      if (this.backupBusy || !this.links) return;
+      this.backupBusy = true;
+      this.backupError = "";
+      try {
+        const url = await this.fabriquerLienOrga();
+        const protege = !!this.backupPassword;
+        const date = new Date().toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+        const lignes = [
+          "Sous le sapin — sauvegarde de l'organisateur",
+          `Événement : ${this.linksEvt}`,
+          `Créée le ${date}`,
+          "",
+          protege
+            ? "Le lien organisateur est protégé par un mot de passe : sans lui, il est inutilisable."
+            : "Attention : ce fichier permet de voir tous les tirages. Gardez-le pour vous.",
+          "",
+          "Lien organisateur (rouvre la liste avec les boutons Copier et Partager) :",
+          url,
+          "",
+        ];
+        if (protege) {
+          // Avec mot de passe, les liens en clair n'ont rien à faire dans le fichier.
+          lignes.push("Participants : " + this.links.map((l) => l.name).join(", "));
+        } else {
+          lignes.push("Liens des participants (à n'envoyer qu'à la personne concernée) :");
+          for (const l of this.links) lignes.push(`${l.name} : ${l.url}`);
+        }
+        downloadText(`sous-le-sapin-${slug(this.linksEvt)}-sauvegarde.txt`, lignes.join("\n") + "\n");
+        this.backupSaved = true;
+        this.notifier("Sauvegarde téléchargée. Gardez-la pour vous.");
+      } catch (e) {
+        this.backupError = e && e.message ? e.message : "La sauvegarde a échoué.";
+      } finally {
+        this.backupBusy = false;
+      }
+    },
+
+    /**
+     * Lien organisateur : on retire aussitôt la sauvegarde de la barre d'adresse
+     * (partage d'écran, regard par-dessus l'épaule), puis on la relit.
+     */
+    lireLienOrga() {
+      const orga = window.location.hash.match(/^#orga=([A-Za-z0-9_-]+)$/);
+      if (!orga) return;
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+      this.mode = "recuperation";
+      this.links = null;
+      this.recovery = { state: "", raw: orga[1], password: "", error: "", busy: false };
+      this.ouvrirSauvegarde();
+    },
+
+    async ouvrirSauvegarde() {
+      const r = this.recovery;
+      r.error = "";
+      const needs = S.backupNeedsPassword(r.raw);
+      if (needs === null) {
+        r.state = "invalid";
+        return;
+      }
+      if (needs && !r.password) {
+        r.state = "password";
+        return;
+      }
+      r.busy = true;
+      r.state = needs ? "password" : "loading";
+      const result = await S.readBackup(r.raw, { password: r.password });
+      r.busy = false;
+      if (result.status === "ok") {
+        this.links = result.codes.map(({ name, code }) => ({ name, code, url: linkUrl(code), copied: false, shared: false }));
+        this.linksEvt = result.evt;
+        this.backupSaved = true; // la sauvegarde existe déjà : rien à perdre au rechargement
+        r.password = "";
+        r.state = "ok";
+      } else if (result.status === "wrong-password") {
+        r.state = "password";
+        r.error = "Mot de passe incorrect.";
+      } else if (result.status === "password") {
+        r.state = "password";
+      } else {
+        r.state = "invalid";
+      }
+    },
+
+    quitterRecuperation() {
+      this.mode = "organisation";
+      this.links = null;
+      this.linksEvt = "";
+      this.recovery = { state: "", raw: "", password: "", error: "", busy: false };
     },
 
     async copier(item) {

@@ -520,10 +520,13 @@
    * rien avec les autres liens, et connaître le format ne permet pas de reconstruire
    * le lien de quelqu'un d'autre, même en essayant tous les destinataires possibles.
    */
+  const SALT_RE = /^[A-Za-z0-9_-]{22}$/;
+
   function encodeResult(result) {
     const data = { evt: result.evt, de: result.de, a: result.a };
     if (AMBIANCES.includes(result.t)) data.t = result.t; // ambiance de la page du participant
-    data.s = randomSalt();
+    // Le sel n'est fourni que pour reconstruire à l'identique un lien sauvegardé.
+    data.s = typeof result.s === "string" && SALT_RE.test(result.s) ? result.s : randomSalt();
     return bytesToBase64Url(new TextEncoder().encode(JSON.stringify(data)));
   }
 
@@ -532,6 +535,14 @@
    * ou null si le lien est abîmé. Une ambiance inconnue est ignorée.
    */
   function decodeResult(str) {
+    const parts = parseLink(str);
+    if (!parts) return null;
+    const { evt, de, a, t } = parts;
+    return t ? { evt, de, a, t } : { evt, de, a };
+  }
+
+  /** Comme decodeResult, avec en plus le sel s (pour la sauvegarde de l'organisateur). */
+  function parseLink(str) {
     try {
       if (typeof str !== "string") return null;
       str = str.replace(/^#/, "").trim();
@@ -556,9 +567,191 @@
       if (a.some((x) => !x)) return null;
       const keys = new Set(a.map(nameKey));
       if (keys.size !== a.length || keys.has(nameKey(de))) return null; // doublon ou soi-même
-      return AMBIANCES.includes(data.t) ? { evt, de, a, t: data.t } : { evt, de, a };
+      const out = { evt, de, a };
+      if (AMBIANCES.includes(data.t)) out.t = data.t;
+      if (typeof data.s === "string" && SALT_RE.test(data.s)) out.s = data.s;
+      return out;
     } catch (e) {
       return null;
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Sauvegarde de l'organisateur                                        */
+  /* ------------------------------------------------------------------ */
+  /*
+   * Les liens disparaissent quand la page de l'organisateur est rechargée. La
+   * sauvegarde (lien organisateur ou fichier) permet de retrouver exactement les
+   * mêmes liens, sel compris, pour renvoyer celui qu'un participant a perdu.
+   *
+   * Format, en base64url :
+   *   octet 0 : version (1)
+   *   octet 1 : 0 = sans mot de passe, 1 = chiffrée
+   *   sans mot de passe : JSON compressé (deflate)
+   *   chiffrée : sel PBKDF2 (16 octets), IV (12 octets), puis le JSON compressé
+   *              chiffré en AES-256-GCM avec une clé dérivée du mot de passe
+   *              (PBKDF2-SHA-256, 600 000 itérations). Les deux premiers octets
+   *              sont authentifiés avec le reste.
+   * JSON : { evt, t, p: [[de, [a…], s], …] }
+   *
+   * Rien ne relie la sauvegarde aux liens des participants : un participant ne peut
+   * ni la deviner ni la reconstruire à partir du sien.
+   */
+
+  const BACKUP_VERSION = 1;
+  const PBKDF2_ITERATIONS = 600000;
+  const MAX_BACKUP_LENGTH = 300000; // caractères base64url
+  const MAX_BACKUP_JSON = 1 << 20; // octets une fois décompressé (contre les bombes de décompression)
+  const MAX_PARTICIPANTS = 500;
+
+  function webCrypto() {
+    const c = typeof globalThis !== "undefined" ? globalThis.crypto : undefined;
+    if (!c || !c.subtle) throw new Error("Chiffrement indisponible : ouvrez le site en HTTPS.");
+    return c;
+  }
+
+  async function streamBytes(stream, limit) {
+    const reader = stream.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > limit) {
+        await reader.cancel();
+        throw new Error("sauvegarde trop volumineuse");
+      }
+      chunks.push(value);
+    }
+    const out = new Uint8Array(total);
+    let off = 0;
+    for (const c of chunks) {
+      out.set(c, off);
+      off += c.length;
+    }
+    return out;
+  }
+
+  const deflate = (bytes) =>
+    streamBytes(new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate-raw")), Infinity);
+  const inflate = (bytes) =>
+    streamBytes(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw")), MAX_BACKUP_JSON);
+
+  async function deriveKey(password, salt) {
+    const subtle = webCrypto().subtle;
+    const base = await subtle.importKey("raw", new TextEncoder().encode(password.normalize("NFC")), "PBKDF2", false, [
+      "deriveKey",
+    ]);
+    return subtle.deriveKey(
+      { name: "PBKDF2", salt, iterations: PBKDF2_ITERATIONS, hash: "SHA-256" },
+      base,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["encrypt", "decrypt"]
+    );
+  }
+
+  /**
+   * codes : les parties après le # de tous les liens d'un même tirage.
+   * Retourne la sauvegarde (chaîne base64url). Mot de passe facultatif.
+   */
+  async function createBackup(codes, opts) {
+    const password = (opts && opts.password) || "";
+    if (!Array.isArray(codes) || codes.length === 0 || codes.length > MAX_PARTICIPANTS) {
+      throw new Error("Rien à sauvegarder.");
+    }
+    const parts = codes.map(parseLink);
+    if (parts.some((p) => !p || !p.s)) throw new Error("Un des liens est invalide.");
+    const { evt, t } = parts[0];
+    if (parts.some((p) => p.evt !== evt || p.t !== t)) throw new Error("Les liens ne viennent pas du même tirage.");
+    if (new Set(parts.map((p) => nameKey(p.de))).size !== parts.length) throw new Error("Participant en double.");
+
+    const json = JSON.stringify({ evt, t, p: parts.map((p) => [p.de, p.a, p.s]) });
+    const packed = await deflate(new TextEncoder().encode(json));
+    if (!password) return bytesToBase64Url(concat([Uint8Array.of(BACKUP_VERSION, 0), packed]));
+
+    const header = Uint8Array.of(BACKUP_VERSION, 1);
+    const c = webCrypto();
+    const salt = c.getRandomValues(new Uint8Array(16));
+    const iv = c.getRandomValues(new Uint8Array(12));
+    const key = await deriveKey(password, salt);
+    const sealed = new Uint8Array(await c.subtle.encrypt({ name: "AES-GCM", iv, additionalData: header }, key, packed));
+    return bytesToBase64Url(concat([header, salt, iv, sealed]));
+  }
+
+  function concat(arrays) {
+    const out = new Uint8Array(arrays.reduce((n, a) => n + a.length, 0));
+    let off = 0;
+    for (const a of arrays) {
+      out.set(a, off);
+      off += a.length;
+    }
+    return out;
+  }
+
+  /** La sauvegarde demande-t-elle un mot de passe ? null si elle est illisible. */
+  function backupNeedsPassword(str) {
+    try {
+      if (typeof str !== "string" || !str || str.length > MAX_BACKUP_LENGTH || !/^[A-Za-z0-9_-]+$/.test(str)) return null;
+      const bytes = base64UrlToBytes(str);
+      if (bytes.length < 3 || bytes[0] !== BACKUP_VERSION || bytes[1] > 1) return null;
+      return bytes[1] === 1;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /**
+   * Relit une sauvegarde. Ne lève jamais d'exception. Retourne :
+   *   { status: "ok", evt, t, codes: [{ name, code }] }  (liens identiques aux originaux)
+   *   { status: "password" }        mot de passe nécessaire
+   *   { status: "wrong-password" }  mot de passe faux (ou sauvegarde modifiée)
+   *   { status: "invalid" }         sauvegarde abîmée ou forgée
+   */
+  async function readBackup(str, opts) {
+    const password = (opts && opts.password) || "";
+    const needs = backupNeedsPassword(str);
+    if (needs === null) return { status: "invalid" };
+    if (needs && !password) return { status: "password" };
+    let packed;
+    try {
+      const bytes = base64UrlToBytes(str);
+      if (!needs) {
+        packed = bytes.subarray(2);
+      } else {
+        if (bytes.length < 2 + 16 + 12 + 16) return { status: "invalid" };
+        const salt = bytes.subarray(2, 18);
+        const iv = bytes.subarray(18, 30);
+        const key = await deriveKey(password, salt);
+        try {
+          packed = new Uint8Array(
+            await webCrypto().subtle.decrypt({ name: "AES-GCM", iv, additionalData: bytes.subarray(0, 2) }, key, bytes.subarray(30))
+          );
+        } catch (e) {
+          return { status: "wrong-password" };
+        }
+      }
+      const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await inflate(packed)));
+      if (!data || typeof data !== "object" || !Array.isArray(data.p)) return { status: "invalid" };
+      if (data.p.length === 0 || data.p.length > MAX_PARTICIPANTS) return { status: "invalid" };
+      const t = AMBIANCES.includes(data.t) ? data.t : undefined;
+      const seen = new Set();
+      const codes = [];
+      for (const entry of data.p) {
+        if (!Array.isArray(entry) || entry.length !== 3) return { status: "invalid" };
+        const [de, a, s] = entry;
+        if (typeof s !== "string" || !SALT_RE.test(s)) return { status: "invalid" };
+        const code = encodeResult({ evt: data.evt, de, a, t, s });
+        // Chaque lien reconstruit doit passer les mêmes contrôles qu'un lien reçu.
+        const check = parseLink(code);
+        if (!check || seen.has(nameKey(check.de))) return { status: "invalid" };
+        seen.add(nameKey(check.de));
+        codes.push({ name: check.de, code });
+      }
+      return { status: "ok", evt: parseLink(codes[0].code).evt, t, codes };
+    } catch (e) {
+      return { status: "invalid" };
     }
   }
 
@@ -580,5 +773,11 @@
     randomSalt,
     encodeResult,
     decodeResult,
+    parseLink,
+    createBackup,
+    readBackup,
+    backupNeedsPassword,
+    PBKDF2_ITERATIONS,
+    MAX_BACKUP_LENGTH,
   };
 });

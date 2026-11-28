@@ -45,7 +45,7 @@
     <div class="separateur" aria-hidden="true"><svg><use href="#flocon"/></svg></div>
 
     <main>
-      <form class="carte" @submit.prevent="lancer" novalidate>
+      <form class="carte" @submit.prevent="lancer" novalidate x-show="mode === 'organisation'">
 
         <!-- 1. Événement -->
         <section class="etape" aria-labelledby="t-evt">
@@ -214,15 +214,41 @@
         </div>
       </form>
 
+      <!-- Lien organisateur : ouverture de la sauvegarde -->
+      <section class="carte recuperation" x-show="mode === 'recuperation' && !links" x-cloak aria-labelledby="t-recup">
+        <h2 id="t-recup">Lien organisateur</h2>
+        <template x-if="recovery.state === 'password'">
+          <form @submit.prevent="ouvrirSauvegarde()">
+            <p class="aide">Cette sauvegarde est protégée par un mot de passe.</p>
+            <label for="mdp-recup">Mot de passe</label>
+            <div class="ligne-saisie">
+              <input id="mdp-recup" class="champ" type="password" x-model="recovery.password"
+                     autocomplete="current-password" required @input="recovery.error = ''">
+              <button type="submit" class="bouton bouton-primaire" :disabled="recovery.busy || !recovery.password"
+                      x-text="recovery.busy ? 'Ouverture…' : 'Ouvrir'">Ouvrir</button>
+            </div>
+            <p class="message-erreur" x-show="recovery.error" x-text="recovery.error" role="alert"></p>
+          </form>
+        </template>
+        <p class="aide" x-show="recovery.state === 'loading'">Ouverture de la sauvegarde…</p>
+        <template x-if="recovery.state === 'invalid'">
+          <div>
+            <p class="aide">Ce lien organisateur est abîmé ou incomplet. Vérifiez que vous l'avez copié en entier, ou ouvrez votre fichier de sauvegarde.</p>
+            <button type="button" class="bouton bouton-primaire" @click="quitterRecuperation()">Organiser un nouveau tirage</button>
+          </div>
+        </template>
+      </section>
+
       <!-- Liens à envoyer -->
       <section class="carte resultats" id="resultats" x-show="links" x-cloak aria-labelledby="t-res" tabindex="-1">
         <h2 id="t-res">
           <svg aria-hidden="true" x-show="!stale"><use href="#cadeau"/></svg>
-          <span x-text="stale ? 'La saisie a changé' : 'Le tirage est fait !'"></span>
+          <span x-text="stale ? 'La saisie a changé' : (mode === 'recuperation' ? linksEvt : 'Le tirage est fait !')"></span>
         </h2>
         <template x-if="links && !stale">
           <div>
-            <p class="aide">Envoyez à chaque participant son lien, et à lui seul. Vous ne voyez pas les résultats : la surprise reste entière, même pour vous.</p>
+            <p class="aide" x-show="mode === 'organisation'">Envoyez à chaque participant son lien, et à lui seul. Vous ne voyez pas les résultats : la surprise reste entière, même pour vous.</p>
+            <p class="aide" x-show="mode === 'recuperation'">Les liens de ce tirage, identiques à ceux déjà envoyés. Renvoyez à la personne qui a perdu le sien son lien, et à elle seule.</p>
             <ul class="liens">
               <template x-for="item in links" :key="item.name">
                 <li class="lien">
@@ -239,7 +265,24 @@
                 </li>
               </template>
             </ul>
-            <p class="avertissement">Les résultats ne sont gardés nulle part : si vous fermez cette page, il faudra refaire le tirage et renvoyer tous les liens.</p>
+            <div class="sauvegarde" x-show="mode === 'organisation'">
+              <h3>Gardez de quoi renvoyer un lien perdu</h3>
+              <p class="aide">Ces liens disparaissent si vous rechargez ou fermez la page : rien n'est gardé ailleurs. La sauvegarde les redonne à l'identique. Elle permet aussi de voir tous les tirages : gardez-la pour vous.</p>
+              <label for="mdp">Mot de passe <span class="facultatif">(facultatif)</span></label>
+              <input id="mdp" class="champ" type="password" x-model="backupPassword"
+                     autocomplete="new-password" placeholder="Laisser vide pour ne pas chiffrer">
+              <p class="aide aide-petite" x-show="backupPassword">La sauvegarde sera chiffrée. Sans ce mot de passe, elle sera inutilisable : notez-le bien.</p>
+              <div class="actions-bas">
+                <button type="button" class="bouton bouton-secondaire" @click="copierLienOrga()" :disabled="backupBusy">Copier le lien organisateur</button>
+                <button type="button" class="bouton bouton-secondaire" @click="telechargerSauvegarde()" :disabled="backupBusy">Télécharger la sauvegarde (.txt)</button>
+              </div>
+              <p class="message-erreur" x-show="backupError" x-text="backupError" role="alert"></p>
+              <p class="avertissement" x-show="!backupSaved">Sans sauvegarde, si vous fermez cette page, il faudra refaire le tirage et renvoyer tous les liens.</p>
+              <p class="etat etat-ok sauvegarde-ok" x-show="backupSaved">✓ Sauvegarde gardée : vous pourrez renvoyer un lien perdu.</p>
+            </div>
+            <div class="actions-bas" x-show="mode === 'recuperation'">
+              <button type="button" class="bouton bouton-secondaire" @click="quitterRecuperation()">Organiser un nouveau tirage</button>
+            </div>
           </div>
         </template>
         <template x-if="links && stale">

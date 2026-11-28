@@ -116,7 +116,16 @@ async function openPage(browser, { width = 1280, height = 900, mobile = false, r
     if (msg.sessionId !== sessionId) return;
     if (msg.method === "Runtime.exceptionThrown") errors.push(msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text);
     if (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error") errors.push(msg.params.args.map((a) => a.value ?? a.description).join(" "));
-    if (msg.method === "Log.entryAdded" && msg.params.entry.level === "error" && !/fonts\.(googleapis|gstatic)/.test(msg.params.entry.url || "")) errors.push(msg.params.entry.text);
+    if (
+      msg.method === "Log.entryAdded" &&
+      msg.params.entry.level === "error" &&
+      !/fonts\.(googleapis|gstatic)/.test(msg.params.entry.url || "") &&
+      // L'avertissement avant de quitter la page sans sauvegarde : voulu. Chrome
+      // signale qu'il ne l'affiche pas aux navigations sans geste de l'utilisateur.
+      !/beforeunload' confirmation panel/.test(msg.params.entry.text)
+    ) {
+      errors.push(msg.params.entry.text);
+    }
   });
   await send("Page.enable");
   await send("Runtime.enable");
@@ -410,6 +419,113 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     await page.evaluate((u) => (location.hash = u.split("#")[1]), links[0].url);
     await page.waitFor(() => document.querySelector(".pour"), "lecture après hashchange");
     assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+
+  await t.test("sauvegarde de l'organisateur : lien organisateur et fichier redonnent les mêmes liens", async () => {
+    const page = await openPage(browser);
+    const data = () => Alpine.$data(document.querySelector("[x-data]"));
+    const leaving = () => {
+      const e = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    const stubs = () => {
+      window.__copie = [];
+      window.__fichiers = [];
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => window.__copie.push(t) }, configurable: true });
+      URL.createObjectURL = (blob) => {
+        window.__blob = blob;
+        return "blob:capture";
+      };
+      HTMLAnchorElement.prototype.click = async function () {
+        window.__fichiers.push({ name: this.download, text: await window.__blob.text() });
+      };
+    };
+    await page.goto(base + "index.html");
+    await page.evaluate(() =>
+      localStorage.setItem(
+        "sous-le-sapin:saisie:v1",
+        JSON.stringify({ evt: "Réveillon des cousins", participants: ["Marie", "Paul", "Léa", "Hugo", "Inès"], k: 2, exclusions: [], noReciprocity: false, ambiance: "jour" })
+      )
+    );
+    await page.goto(base + "index.html");
+    assert.equal(await page.evaluate(leaving), false, "rien à perdre avant le tirage");
+    await page.evaluate(click, "button[type=submit]");
+    await page.waitFor(() => document.querySelectorAll(".lien").length === 5, "liens");
+    const originals = await page.evaluate(() => Alpine.$data(document.querySelector("[x-data]")).links.map((l) => l.url));
+    assert.equal(await page.evaluate(leaving), true, "avertissement avant de perdre les liens");
+    await page.screenshot("sauvegarde-avant");
+
+    // Lien organisateur sans mot de passe.
+    await page.evaluate(stubs);
+    await page.evaluate(clickText, "Copier le lien organisateur");
+    await page.waitFor(() => window.__copie.length === 1, "lien organisateur copié");
+    const orga = await page.evaluate(() => window.__copie[0]);
+    assert.match(orga, /\/index\.html#orga=[A-Za-z0-9_-]+$/);
+    assert.equal(await page.evaluate(leaving), false, "plus d'avertissement une fois la sauvegarde gardée");
+    assert.ok(!orga.includes(originals[0].split("#")[1]), "le lien organisateur ne contient pas les liens en clair");
+
+    // Fichier sans mot de passe : lien organisateur + liens des participants.
+    await page.evaluate(clickText, "Télécharger la sauvegarde (.txt)");
+    await page.waitFor(() => window.__fichiers.length === 1, "fichier");
+    const file = await page.evaluate(() => window.__fichiers[0]);
+    assert.equal(file.name, "sous-le-sapin-reveillon-des-cousins-sauvegarde.txt");
+    assert.match(file.text, /Événement : Réveillon des cousins/);
+    assert.match(file.text, /index\.html#orga=/);
+    for (const url of originals) assert.ok(file.text.includes(url), "lien de participant dans le fichier");
+
+    // Avec mot de passe : le fichier ne contient plus aucun lien en clair.
+    await page.evaluate(fill, "#mdp", "Sapin 2026");
+    await page.evaluate(clickText, "Copier le lien organisateur");
+    await page.waitFor(() => window.__copie.length === 2, "lien organisateur chiffré copié", 15000);
+    const orgaChiffre = await page.evaluate(() => window.__copie[1]);
+    await page.evaluate(clickText, "Télécharger la sauvegarde (.txt)");
+    await page.waitFor(() => window.__fichiers.length === 2, "fichier chiffré", 15000);
+    const fileChiffre = await page.evaluate(() => window.__fichiers[1]);
+    assert.doesNotMatch(fileChiffre.text, /tirage\.html#/, "aucun lien de participant en clair");
+    assert.match(fileChiffre.text, /protégé par un mot de passe/);
+    assert.match(fileChiffre.text, /Participants : Marie, Paul, Léa, Hugo, Inès/);
+    assert.deepEqual(await page.evaluate(() => JSON.stringify(localStorage)).then((s) => /orga=|tirage\.html/.test(s)), false, "rien dans localStorage");
+    await page.screenshot("sauvegarde-apres");
+
+    // Réouverture sans mot de passe : mêmes liens, barre d'adresse nettoyée, formulaire masqué.
+    const p2 = await openPage(browser);
+    await p2.goto(orga);
+    await p2.waitFor(() => document.querySelectorAll(".lien").length === 5, "liens récupérés");
+    assert.deepEqual(await p2.evaluate(() => Alpine.$data(document.querySelector("[x-data]")).links.map((l) => l.url)), originals);
+    assert.equal(await p2.evaluate(() => location.hash), "", "sauvegarde retirée de la barre d'adresse");
+    assert.equal(await p2.evaluate(() => getComputedStyle(document.querySelector("form.carte")).display), "none");
+    assert.equal(await p2.evaluate(() => document.querySelector("#t-res").textContent.trim()), "Réveillon des cousins");
+    assert.doesNotMatch(await p2.evaluate(() => document.body.innerText), /gâtes|→/);
+    await p2.evaluate(stubs);
+    await p2.evaluate(() => document.querySelector(".lien .bouton-secondaire").click());
+    await p2.waitFor(() => window.__copie.length === 1, "copie après récupération");
+    assert.equal(await p2.evaluate(() => window.__copie[0]), originals[0]);
+    await p2.screenshot("sauvegarde-recuperee");
+
+    // Réouverture avec mot de passe : faux, puis bon.
+    await p2.goto(base + "index.html");
+    await p2.evaluate((u) => (location.hash = u.split("#")[1]), orgaChiffre); // collé dans un onglet déjà ouvert
+    await p2.waitFor(() => document.querySelector("#mdp-recup"), "demande de mot de passe");
+    await p2.screenshot("sauvegarde-mot-de-passe");
+    await p2.evaluate(fill, "#mdp-recup", "sapin 2026");
+    await p2.evaluate(click, ".recuperation button[type=submit]");
+    await p2.waitFor(() => document.querySelector(".recuperation .message-erreur")?.textContent === "Mot de passe incorrect.", "mot de passe refusé", 15000);
+    await p2.evaluate(fill, "#mdp-recup", "Sapin 2026");
+    await p2.evaluate(click, ".recuperation button[type=submit]");
+    await p2.waitFor(() => document.querySelectorAll(".lien").length === 5, "liens récupérés avec mot de passe", 15000);
+    assert.deepEqual(await p2.evaluate(() => Alpine.$data(document.querySelector("[x-data]")).links.map((l) => l.url)), originals);
+
+    // Lien organisateur abîmé.
+    await p2.goto(base + "index.html#orga=" + orga.split("#orga=")[1].slice(0, 20));
+    await p2.waitFor(() => /abîmé/.test(document.querySelector(".recuperation")?.innerText || ""), "lien organisateur abîmé");
+    await p2.evaluate(clickText, "Organiser un nouveau tirage");
+    await p2.waitFor(() => getComputedStyle(document.querySelector("form.carte")).display !== "none", "retour au formulaire");
+
+    assert.deepEqual(page.errors, []);
+    assert.deepEqual(p2.errors, []);
+    await p2.close();
     await page.close();
   });
 

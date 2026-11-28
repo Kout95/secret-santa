@@ -16,7 +16,14 @@ Rien n'est envoyé à un serveur : le tirage se fait dans le navigateur de l'org
 6. choisit l'ambiance des liens : « Nuit de Noël » (par défaut) ou « Jour ». La page de chaque participant s'ouvre dans cette ambiance ;
 7. lance le tirage. La page n'affiche jamais les résultats, seulement la liste des participants avec, pour chacun, « Copier le lien » et « Partager ».
 
-La saisie est gardée dans le navigateur (`localStorage`) pour ne pas tout retaper. Le résultat du tirage ne l'est jamais : si la page est fermée, il faut refaire le tirage et renvoyer tous les liens.
+La saisie est gardée dans le navigateur (`localStorage`) pour ne pas tout retaper. Le résultat du tirage ne l'est jamais : les liens disparaissent si la page est rechargée ou fermée. La page prévient avant, tant qu'aucune sauvegarde n'a été gardée.
+
+**Sauvegarde de l'organisateur.** Après le tirage, l'organisateur peut garder de quoi renvoyer un lien perdu :
+
+- **le lien organisateur** (`index.html#orga=…`), à mettre en favori. Il rouvre la liste des participants avec les boutons « Copier le lien » et « Partager », qui redonnent exactement les mêmes liens, au caractère près. Les résultats ne sont toujours pas affichés. À l'ouverture, la sauvegarde est retirée de la barre d'adresse ;
+- **un fichier texte** qui contient le lien organisateur et, sans mot de passe, le lien de chaque participant.
+
+Un **mot de passe facultatif** chiffre la sauvegarde (AES-256-GCM, clé dérivée par PBKDF2-SHA-256 avec 600 000 itérations). Le fichier ne contient alors plus aucun lien en clair. Sans mot de passe, la sauvegarde est seulement encodée : elle permet de voir tous les tirages, il faut la garder pour soi. Rien ne relie la sauvegarde aux liens des participants : un participant ne peut ni la deviner ni la reconstruire à partir du sien.
 
 **Chaque participant** (`tirage.html#…`) voit le nom de l'événement, « Tirage de Marie » et un paquet cadeau. Les noms n'apparaissent qu'en ouvrant le paquet : un aperçu de lien ou une ouverture par erreur ne dévoile rien.
 

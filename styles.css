@@ -953,6 +953,37 @@ select.champ {
   margin-top: 20px;
 }
 
+.sauvegarde {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px dashed var(--bord);
+}
+.sauvegarde h3 {
+  font-size: 1.2rem;
+  margin-bottom: 4px;
+}
+.sauvegarde label {
+  display: block;
+  margin-bottom: 6px;
+}
+.sauvegarde .facultatif {
+  font-weight: 400;
+  color: var(--texte-doux);
+}
+.aide-petite {
+  margin: 6px 0 0;
+  font-size: 0.92rem;
+}
+.sauvegarde-ok {
+  justify-content: flex-start;
+  margin: 14px 0 0;
+  max-width: none;
+}
+.recuperation label {
+  display: block;
+  margin-bottom: 6px;
+}
+
 .avertissement {
   margin: 14px 0 0;
   padding: 12px 14px;
