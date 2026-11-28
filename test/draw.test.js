@@ -384,15 +384,53 @@ test("sécurité : un lien forgé hors des règles de l'organisateur est refusé
   const huge = enc({ ...ok, s: "x".repeat(10000) });
   assert.ok(huge.length > D.MAX_LINK_LENGTH);
   assert.equal(D.decodeResult(huge), null);
-  // Le plus long lien légitime possible tient dans la limite.
+  // Le plus long lien légitime possible tient dans la limite : tout au maximum,
+  // avec des caractères de 3 octets en UTF-8 (le pire cas par caractère saisi).
   const longest = D.encodeResult({
-    evt: "É".repeat(D.MAX_EVENT_LENGTH),
-    de: "É".repeat(D.MAX_NAME_LENGTH),
-    a: Array.from({ length: D.MAX_K }, (_, i) => "É".repeat(D.MAX_NAME_LENGTH - 2) + String(i).padStart(2, "0")),
+    evt: "€".repeat(D.MAX_EVENT_LENGTH),
+    de: "€".repeat(D.MAX_NAME_LENGTH),
+    a: Array.from({ length: D.MAX_K }, (_, i) => "€".repeat(D.MAX_NAME_LENGTH - 2) + String(i).padStart(2, "0")),
     t: "jour",
+    m: "€".repeat(D.MAX_MESSAGE_LENGTH),
   });
   assert.ok(longest.length <= D.MAX_LINK_LENGTH, `lien maximal : ${longest.length} caractères`);
   assert.notEqual(D.decodeResult(longest), null);
+});
+
+test("mot de l'organisateur : porté par le lien, nettoyé, limité", () => {
+  const base = { evt: "Noël", de: "Marie", a: ["Paul"], t: "nuit" };
+  const m = "Budget 20 €.\nÉchange le 24 au soir 🎄";
+  const code = D.encodeResult({ ...base, m });
+  assert.deepEqual(D.decodeResult(code), { ...base, m });
+  assert.deepEqual(Object.keys(JSON.parse(Buffer.from(code, "base64url").toString("utf8"))), ["evt", "de", "a", "t", "m", "s"]);
+
+  // Facultatif : absent du lien s'il est vide ou fait seulement d'espaces.
+  for (const empty of ["", "   \n\n  ", undefined]) {
+    const c = D.encodeResult({ ...base, m: empty });
+    assert.deepEqual(Object.keys(JSON.parse(Buffer.from(c, "base64url").toString("utf8"))), ["evt", "de", "a", "t", "s"]);
+  }
+
+  // Nettoyage : invisibles retirés, retours à la ligne gardés (deux lignes vides au plus).
+  assert.equal(D.cleanMessage("  Budget‮ 20 €\r\n\r\n\r\n\r\nChez   Mamie​  "), "Budget 20 €\n\nChez Mamie");
+  assert.equal(D.cleanMessage("<img src=x onerror=alert(1)>"), "<img src=x onerror=alert(1)>", "texte brut, affiché tel quel");
+
+  // Un lien forgé avec un message trop long ou non textuel est refusé.
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  assert.equal(D.decodeResult(enc({ ...base, m: "x".repeat(D.MAX_MESSAGE_LENGTH + 1) })), null);
+  assert.equal(D.decodeResult(enc({ ...base, m: 42 })), null);
+  assert.deepEqual(D.decodeResult(enc({ ...base, m: "x".repeat(D.MAX_MESSAGE_LENGTH) })).m.length, D.MAX_MESSAGE_LENGTH);
+});
+
+test("mot de l'organisateur : un lien typique reste court", () => {
+  const code = D.encodeResult({
+    evt: "Noël famille Chouette",
+    de: "Marie",
+    a: ["Paul", "Léa"],
+    t: "nuit",
+    m: "Budget 20 €, échange le 24 au soir chez Mamie. Pensez à emballer !",
+  });
+  const url = "https://kout95.github.io/secret-santa/tirage.html#" + code;
+  assert.ok(url.length < 400, `lien de ${url.length} caractères`);
 });
 
 /* ---------------- Sauvegarde de l'organisateur ---------------- */
@@ -465,6 +503,20 @@ test("sauvegarde : modifiée, abîmée ou forgée, elle est refusée sans except
   for (const junk of ["", "abc", "!!!", clear.slice(0, 10), "A".repeat(D.MAX_BACKUP_LENGTH + 1), null, 42]) {
     assert.equal((await D.readBackup(junk)).status, "invalid", String(junk).slice(0, 12));
   }
+});
+
+test("sauvegarde : le mot de l'organisateur est conservé", async () => {
+  const m = "Budget 20 €\nChez Mamie";
+  const codes = ["Marie", "Paul", "Léa"].map((de, i, all) =>
+    D.encodeResult({ evt: "Noël", de, a: [all[(i + 1) % 3]], t: "nuit", m })
+  );
+  const r = await D.readBackup(await D.createBackup(codes, { password: "x" }), { password: "x" });
+  assert.equal(r.status, "ok");
+  assert.equal(r.m, m);
+  assert.deepEqual(r.codes.map((c) => c.code), codes);
+  // Des liens avec des messages différents ne viennent pas du même tirage.
+  const other = D.encodeResult({ evt: "Noël", de: "Hugo", a: ["Marie"], t: "nuit", m: "Autre" });
+  await assert.rejects(D.createBackup([...codes, other]));
 });
 
 test("sauvegarde : refusée si les liens ne viennent pas d'un même tirage", async () => {

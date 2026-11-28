@@ -16,6 +16,7 @@
   const MAX_EVENT_LENGTH = 60;
   const MAX_NAME_LENGTH = 40;
   const MAX_K = 10;
+  const MAX_MESSAGE_LENGTH = 200; // le mot de l'organisateur, recopié dans chaque lien
   const MAX_LINK_LENGTH = 4096; // partie après le # ; un vrai lien en fait quelques centaines
   const AMBIANCES = ["nuit", "jour"]; // la première est l'ambiance par défaut
 
@@ -35,6 +36,20 @@
       .normalize("NFC")
       .replace(INVISIBLE, "")
       .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  /**
+   * Le mot de l'organisateur : même nettoyage que les noms, ligne par ligne.
+   * Les retours à la ligne sont gardés (deux lignes vides de suite au plus).
+   */
+  function cleanMessage(s) {
+    return String(s == null ? "" : s)
+      .replace(/\r\n?/g, "\n")
+      .split("\n")
+      .map(cleanName)
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
       .trim();
   }
 
@@ -525,20 +540,23 @@
   function encodeResult(result) {
     const data = { evt: result.evt, de: result.de, a: result.a };
     if (AMBIANCES.includes(result.t)) data.t = result.t; // ambiance de la page du participant
+    const m = cleanMessage(result.m);
+    if (m) data.m = m; // le mot de l'organisateur, facultatif
     // Le sel n'est fourni que pour reconstruire à l'identique un lien sauvegardé.
     data.s = typeof result.s === "string" && SALT_RE.test(result.s) ? result.s : randomSalt();
     return bytesToBase64Url(new TextEncoder().encode(JSON.stringify(data)));
   }
 
   /**
-   * Chaîne base64url -> { evt, de, a } (plus t, l'ambiance, si le lien en porte une),
-   * ou null si le lien est abîmé. Une ambiance inconnue est ignorée.
+   * Chaîne base64url -> { evt, de, a } (plus t, l'ambiance, et m, le mot de
+   * l'organisateur, si le lien en porte), ou null si le lien est abîmé.
+   * Une ambiance inconnue est ignorée.
    */
   function decodeResult(str) {
     const parts = parseLink(str);
     if (!parts) return null;
-    const { evt, de, a, t } = parts;
-    return t ? { evt, de, a, t } : { evt, de, a };
+    const { s, ...result } = parts;
+    return result;
   }
 
   /** Comme decodeResult, avec en plus le sel s (pour la sauvegarde de l'organisateur). */
@@ -569,6 +587,12 @@
       if (keys.size !== a.length || keys.has(nameKey(de))) return null; // doublon ou soi-même
       const out = { evt, de, a };
       if (AMBIANCES.includes(data.t)) out.t = data.t;
+      if (data.m !== undefined) {
+        if (typeof data.m !== "string") return null;
+        const m = cleanMessage(data.m);
+        if (m.length > MAX_MESSAGE_LENGTH) return null;
+        if (m) out.m = m;
+      }
       if (typeof data.s === "string" && SALT_RE.test(data.s)) out.s = data.s;
       return out;
     } catch (e) {
@@ -663,11 +687,13 @@
     }
     const parts = codes.map(parseLink);
     if (parts.some((p) => !p || !p.s)) throw new Error("Un des liens est invalide.");
-    const { evt, t } = parts[0];
-    if (parts.some((p) => p.evt !== evt || p.t !== t)) throw new Error("Les liens ne viennent pas du même tirage.");
+    const { evt, t, m } = parts[0];
+    if (parts.some((p) => p.evt !== evt || p.t !== t || p.m !== m)) {
+      throw new Error("Les liens ne viennent pas du même tirage.");
+    }
     if (new Set(parts.map((p) => nameKey(p.de))).size !== parts.length) throw new Error("Participant en double.");
 
-    const json = JSON.stringify({ evt, t, p: parts.map((p) => [p.de, p.a, p.s]) });
+    const json = JSON.stringify({ evt, t, m, p: parts.map((p) => [p.de, p.a, p.s]) });
     const packed = await deflate(new TextEncoder().encode(json));
     if (!password) return bytesToBase64Url(concat([Uint8Array.of(BACKUP_VERSION, 0), packed]));
 
@@ -736,20 +762,23 @@
       if (!data || typeof data !== "object" || !Array.isArray(data.p)) return { status: "invalid" };
       if (data.p.length === 0 || data.p.length > MAX_PARTICIPANTS) return { status: "invalid" };
       const t = AMBIANCES.includes(data.t) ? data.t : undefined;
+      if (data.m !== undefined && typeof data.m !== "string") return { status: "invalid" };
+      const m = data.m;
       const seen = new Set();
       const codes = [];
       for (const entry of data.p) {
         if (!Array.isArray(entry) || entry.length !== 3) return { status: "invalid" };
         const [de, a, s] = entry;
         if (typeof s !== "string" || !SALT_RE.test(s)) return { status: "invalid" };
-        const code = encodeResult({ evt: data.evt, de, a, t, s });
+        const code = encodeResult({ evt: data.evt, de, a, t, m, s });
         // Chaque lien reconstruit doit passer les mêmes contrôles qu'un lien reçu.
         const check = parseLink(code);
         if (!check || seen.has(nameKey(check.de))) return { status: "invalid" };
         seen.add(nameKey(check.de));
         codes.push({ name: check.de, code });
       }
-      return { status: "ok", evt: parseLink(codes[0].code).evt, t, codes };
+      const first = parseLink(codes[0].code);
+      return { status: "ok", evt: first.evt, t, m: first.m || "", codes };
     } catch (e) {
       return { status: "invalid" };
     }
@@ -760,8 +789,10 @@
     MAX_NAME_LENGTH,
     MAX_K,
     MAX_LINK_LENGTH,
+    MAX_MESSAGE_LENGTH,
     AMBIANCES,
     cleanName,
+    cleanMessage,
     nameKey,
     joinNames,
     buildAllowed,

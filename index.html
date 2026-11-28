@@ -60,6 +60,13 @@
                    aria-describedby="evt-compteur"
                    @blur="evtTouched = true">
             <span id="evt-compteur" class="compteur" x-text="evt.length + ' / 60'">0 / 60</span>
+
+            <label class="label-message" for="msg">Un mot pour les participants <span class="facultatif">(facultatif)</span></label>
+            <p class="aide aide-petite" id="msg-aide">Visible par chacun sur son lien, avant d'ouvrir le paquet : budget, date, lieu…</p>
+            <textarea id="msg" class="champ" rows="3" x-model="msg" :maxlength="maxMsg"
+                      placeholder="Budget 20 €, échange le 24 au soir chez Mamie."
+                      aria-describedby="msg-aide msg-compteur"></textarea>
+            <span id="msg-compteur" class="compteur" x-text="msg.length + ' / ' + maxMsg">0 / 200</span>
           </div>
         </section>
 

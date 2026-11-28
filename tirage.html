@@ -50,6 +50,13 @@
           <h1 class="evenement" x-text="data.evt"></h1>
           <p class="pour">Tirage de <strong x-text="data.de"></strong></p>
 
+          <template x-if="data.m">
+            <aside class="mot" aria-labelledby="mot-titre">
+              <p class="mot-titre" id="mot-titre">Le mot de l'organisateur</p>
+              <p class="mot-texte" x-text="data.m"></p>
+            </aside>
+          </template>
+
           <button type="button" class="paquet" :class="{ ouvert: ouvert }" @click="ouvrir()"
                   :aria-disabled="ouvert ? 'true' : 'false'"
                   :aria-label="ouvert ? 'Paquet ouvert' : 'Révéler mon tirage'">

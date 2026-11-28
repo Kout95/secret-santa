@@ -1081,6 +1081,41 @@ select.champ {
   color: var(--texte);
 }
 
+/* Le mot de l'organisateur */
+.label-message {
+  display: block;
+  margin-top: 14px;
+}
+.label-message + .aide-petite {
+  margin: 2px 0 8px;
+}
+textarea.champ {
+  min-height: 84px;
+  resize: vertical;
+  line-height: 1.45;
+}
+.mot {
+  max-width: 30em;
+  margin: 14px auto 4px;
+  padding: 12px 18px;
+  border-radius: 12px;
+  border: 1px solid var(--bord);
+  border-left: 3px solid var(--or);
+  background: var(--surface-2);
+  text-align: left;
+}
+.mot-titre {
+  margin: 0 0 2px;
+  font-family: var(--police-titre);
+  font-weight: 700;
+  color: var(--or-texte);
+}
+.mot-texte {
+  margin: 0;
+  white-space: pre-line; /* garde les retours à la ligne, sans HTML */
+  overflow-wrap: anywhere;
+}
+
 .paquet {
   position: relative;
   display: inline-flex;

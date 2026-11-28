@@ -25,6 +25,8 @@ const CANDIDATES = [
 const CHROME = CANDIDATES.find((p) => fs.existsSync(p));
 const SKIP = !CHROME ? "Chrome introuvable" : typeof WebSocket === "undefined" ? "Node ≥ 22 requis" : false;
 const SHOTS = process.env.SCREENSHOT_DIR;
+// Mot de l'organisateur piégé : deux lignes et du « HTML » qui doit rester du texte.
+const MOT = "Budget 20 €, échange le 24 au soir.\n<img src=x onerror=window.__xss=1> chez Mamie";
 
 /* ---------------- Serveur statique (le même que `make dev`) ---------------- */
 
@@ -275,6 +277,8 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     assert.match(await page.evaluate(status), /Donnez un nom à l'événement/);
 
     await page.evaluate(fill, "#evt", "Noël famille Chouette");
+    await page.evaluate(fill, "#msg", MOT);
+    assert.equal(await page.evaluate(() => document.querySelector("#msg-compteur").textContent), `${MOT.length} / 200`);
     for (const name of ["Marie", "Paul", "Léa", "Hugo", "Éloïse"]) {
       await page.evaluate(fill, "#nouveau", name);
       await page.evaluate(clickText, "Ajouter");
@@ -321,7 +325,7 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
       noReciprocity: true,
     };
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("sous-le-sapin:saisie:v1")));
-    assert.deepEqual(saved, { evt: "Noël famille Chouette", ...cfg, ambiance: "nuit" });
+    assert.deepEqual(saved, { evt: "Noël famille Chouette", msg: MOT, ...cfg, ambiance: "nuit" });
 
     // Tirage.
     await page.evaluate(click, "button[type=submit]");
@@ -337,6 +341,7 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
       assert.equal(data.evt, "Noël famille Chouette");
       assert.equal(data.de, l.name);
       assert.equal(data.t, "nuit", "ambiance nuit par défaut");
+      assert.equal(data.m, MOT, "mot de l'organisateur dans le lien");
       assignment[data.de] = data.a;
     }
     assert.deepEqual(D.validateAssignment(cfg, assignment), []);
@@ -391,6 +396,11 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     await page.goto(mine.url);
     assert.equal(await page.evaluate(() => document.querySelector("h1").textContent), "Noël famille Chouette");
     assert.equal(await page.evaluate(() => document.querySelector(".pour").textContent.trim()), `Tirage de ${data.de}`);
+    // Le mot de l'organisateur s'affiche avant l'ouverture, en texte brut, retours à la ligne compris.
+    assert.equal(await page.evaluate(() => document.querySelector(".mot-texte").textContent), MOT);
+    assert.equal(await page.evaluate(() => document.querySelector(".mot img")), null, "aucun HTML interprété");
+    assert.equal(await page.evaluate(() => window.__xss), undefined);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".mot-texte")).whiteSpace), "pre-line");
     assert.equal(await page.evaluate(() => document.querySelector("#destinataires")), null);
     const html = await page.evaluate(() => document.body.innerHTML);
     for (const name of data.a) assert.ok(!html.includes(`>${name}<`), `${name} visible avant le clic`);
@@ -568,7 +578,7 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
       await page.evaluate((ambiance) => {
         localStorage.setItem(
           "sous-le-sapin:saisie:v1",
-          JSON.stringify({ evt: "Réveillon des cousins", participants: ["Marie", "Paul", "Léa", "Hugo", "Éloïse-Anne de La Fontaine"], k: 1, exclusions: [{ de: "Marie", a: "Paul", both: true }, { de: "Léa", a: "Hugo", both: false }], noReciprocity: false, ambiance })
+          JSON.stringify({ evt: "Réveillon des cousins", msg: "Budget 25 € par cadeau. Échange le 24 décembre au soir chez Mamie et Papi, 12 rue des Sapins.\nPensez aux papiers cadeaux recyclés et à une petite carte écrite à la main !", participants: ["Marie", "Paul", "Léa", "Hugo", "Éloïse-Anne de La Fontaine"], k: 1, exclusions: [{ de: "Marie", a: "Paul", both: true }, { de: "Léa", a: "Hugo", both: false }], noReciprocity: false, ambiance })
         );
         if (ambiance === "jour") localStorage.setItem("sous-le-sapin:theme", "light");
         else localStorage.removeItem("sous-le-sapin:theme");

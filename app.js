@@ -31,6 +31,7 @@ document.addEventListener("alpine:init", () => {
       const k = Number.isInteger(d.k) ? Math.min(Math.max(d.k, 1), MAX_K) : 1;
       return {
         evt: typeof d.evt === "string" ? d.evt.slice(0, S.MAX_EVENT_LENGTH) : "",
+        msg: typeof d.msg === "string" ? d.msg.slice(0, S.MAX_MESSAGE_LENGTH) : "",
         participants,
         k,
         exclusions,
@@ -121,6 +122,8 @@ document.addEventListener("alpine:init", () => {
 
   Alpine.data("organisateur", () => ({
     evt: "",
+    msg: "", // le mot de l'organisateur, facultatif
+    maxMsg: S.MAX_MESSAGE_LENGTH,
     participants: [],
     k: 1,
     exclusions: [],
@@ -142,6 +145,7 @@ document.addEventListener("alpine:init", () => {
     drawError: "",
     links: null, // en mémoire seulement : [{ name, code, url, copied, shared }]
     linksEvt: "", // nom de l'événement des liens affichés (tirage ou sauvegarde)
+    linksMsg: "", // et le mot de l'organisateur qu'ils portent
     drawnKey: "",
     toast: "",
     _toastTimer: null,
@@ -174,6 +178,7 @@ document.addEventListener("alpine:init", () => {
       Alpine.effect(() => {
         saveInput({
           evt: this.evt,
+          msg: this.msg,
           participants: this.participants.slice(),
           k: this.k,
           exclusions: this.exclusions.map((e) => ({ de: e.de, a: e.a, both: e.both })),
@@ -218,8 +223,11 @@ document.addEventListener("alpine:init", () => {
     get evtValid() {
       return this.cleanEvt.length > 0 && this.evt.length <= S.MAX_EVENT_LENGTH;
     },
+    get cleanMsg() {
+      return S.cleanMessage(this.msg);
+    },
     get currentKey() {
-      return JSON.stringify([this.cleanEvt, this.ambiance, this.drawConfig()]);
+      return JSON.stringify([this.cleanEvt, this.cleanMsg, this.ambiance, this.drawConfig()]);
     },
     get stale() {
       if (this.mode === "recuperation") return false;
@@ -229,6 +237,9 @@ document.addEventListener("alpine:init", () => {
     get evtBlocker() {
       if (!this.cleanEvt) return "Donnez un nom à l'événement.";
       if (this.evt.length > S.MAX_EVENT_LENGTH) return "Le nom de l'événement dépasse 60 caractères.";
+      if (this.cleanMsg.length > S.MAX_MESSAGE_LENGTH) {
+        return `Le mot pour les participants dépasse ${S.MAX_MESSAGE_LENGTH} caractères.`;
+      }
       return "";
     },
     /** Raison qui empêche le tirage, en une phrase, ou "". */
@@ -347,13 +358,15 @@ document.addEventListener("alpine:init", () => {
           const cfg = this.drawConfig();
           const evt = this.cleanEvt;
           const t = this.ambiance;
+          const m = this.cleanMsg;
           const assignment = S.draw(cfg);
           // Le résultat ne sert qu'à fabriquer les liens : il n'est ni affiché ni stocké.
           this.links = cfg.participants.map((name) => {
-            const code = S.encodeResult({ evt, de: name, a: assignment[name], t });
+            const code = S.encodeResult({ evt, de: name, a: assignment[name], t, m });
             return { name, code, url: linkUrl(code), copied: false, shared: false };
           });
           this.linksEvt = evt;
+          this.linksMsg = m;
           this.drawnKey = this.currentKey;
           this.backupSaved = false;
           this.backupError = "";
@@ -419,6 +432,7 @@ document.addEventListener("alpine:init", () => {
           "Sous le sapin — sauvegarde de l'organisateur",
           `Événement : ${this.linksEvt}`,
           `Créée le ${date}`,
+          ...(this.linksMsg ? ["", "Mot pour les participants :", this.linksMsg] : []),
           "",
           protege
             ? "Le lien organisateur est protégé par un mot de passe : sans lui, il est inutilisable."
@@ -478,6 +492,7 @@ document.addEventListener("alpine:init", () => {
       if (result.status === "ok") {
         this.links = result.codes.map(({ name, code }) => ({ name, code, url: linkUrl(code), copied: false, shared: false }));
         this.linksEvt = result.evt;
+        this.linksMsg = result.m;
         this.backupSaved = true; // la sauvegarde existe déjà : rien à perdre au rechargement
         r.password = "";
         r.state = "ok";
@@ -495,6 +510,7 @@ document.addEventListener("alpine:init", () => {
       this.mode = "organisation";
       this.links = null;
       this.linksEvt = "";
+      this.linksMsg = "";
       this.recovery = { state: "", raw: "", password: "", error: "", busy: false };
     },
 
