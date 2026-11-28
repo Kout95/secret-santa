@@ -15,10 +15,10 @@ ALPINE_SHA256 := 3ed1eed252488921df65e363d6715deb04d7f92aaedb9e52199fdf73cb1e0ad
 
 SCREENSHOT_DIR ?= screenshots
 SITE_DIR ?= _site
-SITE_FILES := index.html tirage.html theme-init.js app.js decor.js draw.js styles.css vendor
+SITE_FILES := index.html tirage.html theme-init.js app.js decor.js draw.js styles.css vendor partage
 
 .DEFAULT_GOAL := help
-.PHONY: help setup doctor dev test test-unit test-browser screenshots site vendor clean
+.PHONY: help setup doctor dev test test-unit test-browser screenshots partage site vendor clean
 
 help: ## Affiche cette aide
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  \033[1m%-14s\033[0m %s\n", $$1, $$2}'
@@ -57,6 +57,9 @@ test-browser: ## Tests des pages dans Chrome headless seulement
 screenshots: ## Tests navigateur + captures d'écran dans $(SCREENSHOT_DIR)/
 	@SCREENSHOT_DIR="$(abspath $(SCREENSHOT_DIR))" $(NODE) --test test/pages.test.js
 	@echo "Captures dans $(SCREENSHOT_DIR)/"
+
+partage: ## Régénère les images d'aperçu pour les réseaux sociaux dans partage/
+	@$(NODE) scripts/partage.js
 
 site: ## Rassemble les fichiers publiés dans $(SITE_DIR)/ (sans tests ni outils)
 	@rm -rf "$(SITE_DIR)" && mkdir -p "$(SITE_DIR)"

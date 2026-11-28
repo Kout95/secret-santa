@@ -35,6 +35,24 @@ test("make site publie tous les fichiers référencés par les pages", () => {
   for (const f of published) assert.ok(!/^(test|scripts|\.)/.test(f), `${f} ne doit pas être publié`);
 });
 
+test("chaque page a une image d'aperçu publiée, au format 1200 × 630", () => {
+  const SITE_URL = "https://kout95.github.io/secret-santa/";
+  const published = siteFiles();
+  for (const page of PAGES) {
+    const html = read(page);
+    const m = html.match(/<meta property="og:image" content="([^"]+)">/);
+    assert.ok(m, `${page} : pas d'og:image`);
+    assert.ok(m[1].startsWith(SITE_URL), `${page} : og:image doit être une URL absolue du site`);
+    const file = m[1].slice(SITE_URL.length);
+    assert.ok(published.some((p) => file === p || file.startsWith(p + "/")), `${file} absent de SITE_FILES`);
+    const png = fs.readFileSync(path.join(ROOT, file));
+    assert.equal(png.toString("latin1", 1, 4), "PNG", `${file} n'est pas un PNG`);
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630], `${file} : dimensions`);
+    assert.match(html, /<meta property="og:image:alt" content="[^"]+">/, `${page} : pas de texte alternatif`);
+    assert.match(html, /<meta name="twitter:card" content="summary_large_image">/, `${page} : pas de twitter:card`);
+  }
+});
+
 test("les polices sont servies par le site, sans requête vers un tiers", () => {
   const published = siteFiles();
   const covered = (ref) => published.some((p) => ref === p || ref.startsWith(p + "/"));

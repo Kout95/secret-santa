@@ -88,6 +88,7 @@ make test          # tous les tests : logique du tirage + pages dans Chrome head
 make test-unit     # tests de draw.js seulement
 make test-browser  # tests des pages seulement
 make screenshots   # tests navigateur + captures d'écran dans screenshots/
+make partage       # régénère les images d'aperçu pour les réseaux sociaux
 make site          # rassemble les fichiers publiés dans _site/
 make doctor        # vérifie Node, Chrome et l'intégrité d'Alpine et des polices
 make vendor        # retélécharge Alpine et vérifie son empreinte
@@ -109,7 +110,9 @@ Les tests des pages pilotent un vrai Chrome headless. Ils vérifient le parcours
 | `theme-init.js` | thème appliqué avant le premier affichage (sans script en ligne, pour la CSP) |
 | `styles.css` | styles communs, thème « nuit de Noël », neige en CSS |
 | `vendor/` | Alpine.js, et les polices dans `vendor/fonts/` (avec leurs licences) |
+| `partage/` | images d'aperçu pour les réseaux sociaux (1200 × 630), générées par `make partage` |
 | `scripts/serve.js` | serveur statique de développement, aussi utilisé par les tests |
+| `scripts/partage.js`, `scripts/partage/` | capture des images d'aperçu dans Chrome headless, et leurs pages sources (non publiées) |
 | `test/` | tests `node --test` |
 
 ## Publication sur GitHub Pages
@@ -122,3 +125,5 @@ Le workflow [`.github/workflows/pages.yml`](.github/workflows/pages.yml) s'occup
 Côté dépôt, la source de Pages doit être réglée sur *GitHub Actions* : *Settings* → *Pages* → *Build and deployment* → *Source : GitHub Actions*. Les actions utilisées sont épinglées par empreinte de commit.
 
 Tout est servi par le dépôt, polices et décorations comprises : le site ne charge rien depuis un autre domaine.
+
+**Aperçus de partage.** Les deux pages déclarent une image Open Graph, dont l'adresse absolue (`https://kout95.github.io/secret-santa/partage/…`) est à changer si le site déménage. L'aperçu d'un lien de participant est le même pour tous et ne dévoile rien : la partie après le `#` n'est de toute façon jamais envoyée au robot qui le génère.

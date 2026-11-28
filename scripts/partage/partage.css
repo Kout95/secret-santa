@@ -1,0 +1,115 @@
+/*
+ * Images d'aperçu pour les réseaux sociaux (1200 × 630), capturées par
+ * scripts/partage.js. Reprend styles.css et decor.js pour la guirlande,
+ * les branches et la neige du site, figées pour la capture.
+ */
+html,
+body {
+  width: 1200px;
+  height: 630px;
+  overflow: hidden;
+}
+body {
+  min-height: 0;
+}
+*,
+*::before,
+*::after {
+  animation: none !important;
+  transition: none !important;
+}
+.neige::before { translate: 0 120px; }
+.neige::after { translate: 0 60px; }
+.branches { height: 630px; }
+.branche { width: 270px; }
+
+.affiche {
+  position: absolute;
+  inset: 64px 0 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+}
+
+/* Paquet repris de tirage.html, fermé. */
+.cadeau-grand {
+  display: block;
+  flex: none;
+}
+.cadeau-grand .lueur {
+  opacity: 0.55;
+  transform: none;
+}
+.cadeau-grand .etincelle {
+  opacity: 0.9;
+  transform: none;
+}
+
+/* ---------------- Accueil (index.html) ---------------- */
+
+.accueil {
+  gap: 36px;
+  padding: 10px 90px 0 80px;
+}
+.accueil .cadeau-grand {
+  width: 380px;
+  height: 380px;
+}
+.accueil .texte {
+  flex: 1;
+}
+.accueil .marque {
+  font-size: 1.35rem;
+  gap: 14px;
+}
+.accueil .marque svg {
+  width: 40px;
+  height: 40px;
+}
+.accueil h1 {
+  font-size: 68px;
+  font-weight: 700;
+  line-height: 1.08;
+  color: var(--texte);
+  margin: 22px 0 22px;
+}
+.accueil h1 em {
+  font-style: italic;
+  font-weight: 600;
+  color: var(--titre);
+}
+.accueil p {
+  font-size: 29px;
+  line-height: 1.4;
+  color: var(--texte-doux);
+  margin: 0;
+  max-width: 600px;
+  text-wrap: balance;
+}
+
+/* ---------------- Lien d'un participant (tirage.html) ---------------- */
+
+.tirage {
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  padding-bottom: 30px;
+}
+.tirage .cadeau-grand {
+  width: 300px;
+  height: 300px;
+}
+.tirage h1 {
+  font-size: 56px;
+  font-weight: 700;
+  color: var(--titre);
+  margin: 6px 0 10px;
+}
+.tirage p {
+  font-size: 30px;
+  color: var(--texte-doux);
+  margin: 0 0 26px;
+}
+.tirage .marque {
+  font-size: 1.15rem;
+}

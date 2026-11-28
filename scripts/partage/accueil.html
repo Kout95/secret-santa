@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Aperçu de partage — accueil</title>
+  <!-- Source de partage/accueil.png (make partage). Non publiée. -->
+  <link rel="stylesheet" href="../../styles.css">
+  <link rel="stylesheet" href="partage.css">
+  <script defer src="../../decor.js"></script>
+</head>
+<body>
+  <div class="neige"></div>
+  <div class="guirlande" data-guirlande></div>
+  <div class="branches">
+    <svg class="branche branche-gauche"><use href="#branche"/></svg>
+    <svg class="branche branche-droite"><use href="#branche"/></svg>
+  </div>
+
+  <main class="affiche accueil">
+    <svg class="cadeau-grand" viewBox="0 0 200 200">
+      <defs>
+        <radialGradient id="lueur-or" cx="50%" cy="50%" r="50%">
+          <stop offset="0" stop-color="#ffe7a8" stop-opacity=".95"/>
+          <stop offset=".45" stop-color="#e2b65a" stop-opacity=".45"/>
+          <stop offset="1" stop-color="#e2b65a" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <circle class="lueur" cx="100" cy="110" r="92" fill="url(#lueur-or)"/>
+      <g class="boite">
+        <ellipse cx="100" cy="190" rx="70" ry="6" fill="#000" opacity=".2"/>
+        <rect x="36" y="94" width="128" height="94" rx="6" fill="var(--paquet)"/>
+        <rect x="130" y="94" width="34" height="94" rx="6" fill="#000" opacity=".12"/>
+        <g fill="#fff8ee" opacity=".18">
+          <circle cx="56" cy="114" r="3"/><circle cx="74" cy="140" r="3"/><circle cx="54" cy="166" r="3"/>
+          <circle cx="128" cy="118" r="3"/><circle cx="146" cy="146" r="3"/><circle cx="126" cy="170" r="3"/>
+        </g>
+        <rect x="91" y="94" width="18" height="94" fill="var(--or)"/>
+        <rect x="104" y="94" width="5" height="94" fill="var(--or-sombre)" opacity=".5"/>
+      </g>
+      <g class="couvercle">
+        <rect x="28" y="72" width="144" height="28" rx="5" fill="var(--paquet-couvercle)"/>
+        <rect x="28" y="92" width="144" height="8" rx="3" fill="#000" opacity=".12"/>
+        <rect x="91" y="72" width="18" height="28" fill="var(--or)"/>
+        <path d="M100 72C84 42 52 44 60 62c4 10 24 12 40 10z" fill="var(--or)" stroke="var(--or-sombre)" stroke-width="2"/>
+        <path d="M100 72c16-30 48-28 40-10-4 10-24 12-40 10z" fill="var(--or)" stroke="var(--or-sombre)" stroke-width="2"/>
+        <path d="M96 74l-12 22M104 74l12 22" stroke="var(--or)" stroke-width="7" stroke-linecap="round"/>
+        <ellipse cx="100" cy="71" rx="9" ry="7" fill="var(--or-sombre)"/>
+      </g>
+      <g fill="var(--or)">
+        <path class="etincelle" d="M40 30l2.4 7.6L50 40l-7.6 2.4L40 50l-2.4-7.6L30 40l7.6-2.4z"/>
+        <path class="etincelle" d="M160 24l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>
+        <path class="etincelle" d="M18 92l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>
+        <path class="etincelle" d="M182 80l2.4 7.6L192 90l-7.6 2.4L182 100l-2.4-7.6L172 90l7.6-2.4z"/>
+      </g>
+    </svg>
+
+    <div class="texte">
+      <span class="marque"><svg><use href="#cadeau"/></svg>Sous le sapin</span>
+      <h1>Le tirage des cadeaux, <em>à distance</em></h1>
+      <p>Chacun reçoit son propre lien et découvre qui il doit gâter.</p>
+    </div>
+  </main>
+</body>
+</html>
