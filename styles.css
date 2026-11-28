@@ -248,7 +248,11 @@ a {
   50% { opacity: 0.5; }
 }
 
-/* Neige : deux couches de points qui descendent, rien que du CSS. */
+/* Neige : deux couches de points qui descendent, rien que du CSS.
+   La chute avance d'exactement une tuile par cycle, si bien que la fin d'un cycle
+   et le début du suivant sont identiques : aucun saut. Le mouvement de côté est un
+   balancement qui va et revient (animation séparée, sur `transform`), pas une
+   dérive, qui ferait sauter tous les flocons de côté à chaque reprise. */
 .neige {
   position: fixed;
   inset: 0;
@@ -260,9 +264,10 @@ a {
 .neige::after {
   content: "";
   position: absolute;
-  left: 0;
-  right: 0;
-  will-change: transform;
+  /* Débord latéral : le balancement ne découvre jamais les bords. */
+  left: -40px;
+  right: -40px;
+  will-change: transform, translate;
 }
 .neige::before {
   top: -320px;
@@ -273,7 +278,9 @@ a {
     radial-gradient(circle at 110px 260px, var(--neige) 0 2.4px, transparent 3px),
     radial-gradient(circle at 270px 30px, var(--neige) 0 1.4px, transparent 2px);
   background-size: 320px 320px;
-  animation: tombe 26s linear infinite;
+  animation:
+    tombe 26s linear infinite,
+    balance 11s ease-in-out infinite alternate;
 }
 .neige::after {
   top: -220px;
@@ -284,15 +291,21 @@ a {
     radial-gradient(circle at 150px 40px, var(--neige) 0 1.5px, transparent 2px),
     radial-gradient(circle at 90px 190px, var(--neige) 0 1px, transparent 1.6px);
   background-size: 220px 220px;
-  animation: tombe-petit 17s linear infinite;
+  animation:
+    tombe-petit 17s linear infinite,
+    balance 7s ease-in-out -3s infinite alternate-reverse;
 }
 @keyframes tombe {
-  from { transform: translate3d(0, 0, 0); }
-  to { transform: translate3d(-40px, 320px, 0); }
+  from { translate: 0 0; }
+  to { translate: 0 320px; }
 }
 @keyframes tombe-petit {
-  from { transform: translate3d(0, 0, 0); }
-  to { transform: translate3d(30px, 220px, 0); }
+  from { translate: 0 0; }
+  to { translate: 0 220px; }
+}
+@keyframes balance {
+  from { transform: translateX(-22px); }
+  to { transform: translateX(22px); }
 }
 
 /* Branches de sapin aux coins de la page, derrière le contenu, sans déborder. */
