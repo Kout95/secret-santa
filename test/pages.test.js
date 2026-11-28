@@ -278,7 +278,7 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
 
     await page.evaluate(fill, "#evt", "Noël famille Chouette");
     await page.evaluate(fill, "#msg", MOT);
-    assert.equal(await page.evaluate(() => document.querySelector("#msg-compteur").textContent), `${MOT.length} / 200`);
+    assert.equal(await page.evaluate(() => document.querySelector("#msg-compteur").textContent), `${MOT.length} / 400`);
     for (const name of ["Marie", "Paul", "Léa", "Hugo", "Éloïse"]) {
       await page.evaluate(fill, "#nouveau", name);
       await page.evaluate(clickText, "Ajouter");

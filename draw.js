@@ -16,7 +16,7 @@
   const MAX_EVENT_LENGTH = 60;
   const MAX_NAME_LENGTH = 40;
   const MAX_K = 10;
-  const MAX_MESSAGE_LENGTH = 200; // le mot de l'organisateur, recopié dans chaque lien
+  const MAX_MESSAGE_LENGTH = 400; // le mot de l'organisateur, recopié dans chaque lien
   const MAX_LINK_LENGTH = 4096; // partie après le # ; un vrai lien en fait quelques centaines
   const AMBIANCES = ["nuit", "jour"]; // la première est l'ambiance par défaut
 

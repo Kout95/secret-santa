@@ -8,7 +8,7 @@ Rien n'est envoyé à un serveur : le tirage se fait dans le navigateur de l'org
 
 **L'organisateur** (`index.html`) :
 
-1. donne un nom à l'événement (obligatoire, 60 caractères au plus) et, s'il le souhaite, un mot pour les participants (budget, date, lieu… 200 caractères au plus). Ce mot s'affiche sur chaque lien, avant l'ouverture du paquet ;
+1. donne un nom à l'événement (obligatoire, 60 caractères au plus) et, s'il le souhaite, un mot pour les participants (budget, date, lieu… 400 caractères au plus). Ce mot s'affiche sur chaque lien, avant l'ouverture du paquet ;
 2. ajoute les participants (les noms en double sont refusés, sans tenir compte des majuscules) ;
 3. choisit le nombre de tirages *k* : combien de personnes chacun doit gâter ;
 4. ajoute les exclusions (« Marie ne doit pas tirer Paul »), dans un sens ou dans les deux ;
@@ -54,7 +54,7 @@ Le résultat de chaque personne est placé après le `#` de son lien, encodé en
 
 `t` est l'ambiance de la page (`nuit` ou `jour`), `m` le mot de l'organisateur (absent s'il n'y en a pas), `s` un sel aléatoire (voir plus bas). Un lien sans ces champs reste lisible.
 
-Le mot de l'organisateur est recopié dans chaque lien, d'où sa limite de 200 caractères. Avec un message typique, un lien fait environ 300 caractères. Même dans le pire cas (tous les champs au maximum, avec des caractères qui prennent 3 octets en UTF-8), il reste sous la limite de 4 096 caractères acceptée par la page, ce que vérifient les tests.
+Le mot de l'organisateur est recopié dans chaque lien, d'où sa limite de 400 caractères. Avec un message typique, un lien fait environ 300 caractères. Même dans le pire cas (tous les champs au maximum, avec des caractères qui prennent 3 octets en UTF-8), il reste sous la limite de 4 096 caractères acceptée par la page, ce que vérifient les tests.
 
 La partie après le `#` n'est jamais envoyée au serveur : GitHub Pages ne voit passer que `tirage.html`.
 
