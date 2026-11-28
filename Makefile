@@ -31,7 +31,7 @@ setup: ## Installe Node $(NODE_VERSION) avec nvm, puis vérifie l'environnement
 	fi
 	@$(MAKE) --no-print-directory doctor
 
-doctor: ## Vérifie Node, Chrome et l'intégrité d'Alpine
+doctor: ## Vérifie Node, Chrome et l'intégrité d'Alpine et des polices
 	@test -n "$(NODE)" || { echo "✗ Node introuvable (lancez make setup)"; exit 1; }
 	@echo "✓ Node $$($(NODE) --version) ($(NODE))"
 	@$(NODE) -e 'process.exit(+process.versions.node.split(".")[0] >= 22 ? 0 : 1)' \
@@ -40,6 +40,7 @@ doctor: ## Vérifie Node, Chrome et l'intégrité d'Alpine
 		if [ -n "$$c" ] && [ -x "$$c" ]; then echo "✓ Chrome : $$c"; exit 0; fi; \
 	done; echo "! Chrome introuvable : les tests navigateur seront ignorés (CHROME_PATH=… pour l'indiquer)"
 	@echo "$(ALPINE_SHA256)  $(ALPINE_FILE)" | sha256sum -c --quiet - && echo "✓ $(ALPINE_FILE) intact"
+	@cd vendor/fonts && sha256sum -c --quiet SHA256SUMS && echo "✓ vendor/fonts/ intact"
 
 dev: ## Sert le site sur http://127.0.0.1:$(PORT)/
 	@$(NODE) scripts/serve.js $(PORT)

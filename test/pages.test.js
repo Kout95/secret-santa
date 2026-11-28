@@ -121,7 +121,6 @@ async function openPage(browser, { width = 1280, height = 900, mobile = false, r
     if (
       msg.method === "Log.entryAdded" &&
       msg.params.entry.level === "error" &&
-      !/fonts\.(googleapis|gstatic)/.test(msg.params.entry.url || "") &&
       // L'avertissement avant de quitter la page sans sauvegarde : voulu. Chrome
       // signale qu'il ne l'affiche pas aux navigations sans geste de l'utilisateur.
       !/beforeunload' confirmation panel/.test(msg.params.entry.text)
@@ -384,6 +383,17 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     await page.evaluate(() => localStorage.setItem("sous-le-sapin:saisie:v1", "{pas du json"));
     await page.goto(base + "index.html");
     assert.equal(await page.evaluate(() => document.querySelectorAll(".pastille").length), 0);
+
+    // Polices servies par le site : chaque style se charge réellement.
+    const fonts = await page.evaluate(async () => {
+      const out = {};
+      for (const f of ['600 1em "Playfair Display"', 'italic 600 1em "Playfair Display"', '400 1em "Source Sans 3"']) {
+        const faces = await document.fonts.load(f, "Noël");
+        out[f] = faces.length > 0 && faces.every((x) => x.status === "loaded");
+      }
+      return out;
+    });
+    for (const [f, ok] of Object.entries(fonts)) assert.ok(ok, `police non chargée : ${f}`);
 
     assert.deepEqual(page.errors, [], "aucune erreur JavaScript");
     await page.close();

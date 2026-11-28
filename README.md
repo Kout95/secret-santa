@@ -69,16 +69,17 @@ La partie après le `#` n'est jamais envoyée au serveur : GitHub Pages ne voit 
 ## Sécurité
 
 - **Pas d'injection de HTML.** Les noms et le nom de l'événement, qu'ils viennent de la saisie ou d'un lien, sont toujours affichés comme du texte (`x-text` d'Alpine), jamais comme du HTML.
-- **Politique de sécurité du contenu (CSP)** sur les deux pages : scripts de l'origine du site uniquement, aucun script ni style en ligne, aucune requête réseau depuis le code (`connect-src 'none'`), images limitées au site. Un script ou une image injectés seraient bloqués, ce que vérifient les tests. `'unsafe-eval'` reste nécessaire à Alpine, qui évalue les expressions écrites dans les attributs du HTML ; aucune donnée saisie ne passe par là.
+- **Politique de sécurité du contenu (CSP)** sur les deux pages : scripts de l'origine du site uniquement, aucun script ni style en ligne, aucune requête réseau depuis le code (`connect-src 'none'`), styles, polices et images limités au site. Un script ou une image injectés seraient bloqués, ce que vérifient les tests. `'unsafe-eval'` reste nécessaire à Alpine, qui évalue les expressions écrites dans les attributs du HTML ; aucune donnée saisie ne passe par là.
 - **Liens forgés.** Un lien n'est accepté que s'il respecte les règles de la page de l'organisateur : longueurs maximales, au plus 10 destinataires, ni doublon ni soi-même, 4 096 caractères au plus. Les caractères invisibles et d'inversion de sens sont retirés de tous les noms, pour qu'un nom ne puisse pas s'afficher à la place d'un autre.
 - **Noms piégés.** Un participant nommé `__proto__` ou `constructor` est un participant comme un autre (objets sans prototype).
 - **Référent.** `no-referrer` sur les deux pages. De toute façon, la partie après le `#` n'est jamais transmise, ni au serveur ni dans l'en-tête `Referer`.
-- **Chaîne de déploiement.** Alpine est copié dans le dépôt et vérifié par empreinte SHA-256. Les actions GitHub sont épinglées par empreinte de commit, avec Dependabot pour les mises à jour. Le workflow a des droits minimaux (lecture seule pour les tests), seule la branche `main` peut déployer, et seuls les fichiers du site sont publiés.
-- **Limites connues.** Un lien n'est pas signé : quelqu'un peut fabriquer un faux lien « Tirage de Paul » et l'envoyer à Paul. Les liens font donc foi parce qu'ils viennent de l'organisateur. GitHub Pages ne permet pas d'envoyer d'en-têtes HTTP ; la protection contre l'affichage du site dans un cadre (`frame-ancestors`) n'est donc pas possible, sans grand enjeu ici. Enfin, les polices chargées depuis Google Fonts transmettent l'adresse IP des visiteurs à Google.
+- **Aucun tiers.** Les polices sont servies par le site, comme tout le reste : un visiteur ne contacte que GitHub Pages, et son adresse IP n'est transmise à personne d'autre.
+- **Chaîne de déploiement.** Alpine et les polices sont copiés dans le dépôt et vérifiés par empreinte SHA-256. Les actions GitHub sont épinglées par empreinte de commit, avec Dependabot pour les mises à jour. Le workflow a des droits minimaux (lecture seule pour les tests), seule la branche `main` peut déployer, et seuls les fichiers du site sont publiés.
+- **Limites connues.** Un lien n'est pas signé : quelqu'un peut fabriquer un faux lien « Tirage de Paul » et l'envoyer à Paul. Les liens font donc foi parce qu'ils viennent de l'organisateur. GitHub Pages ne permet pas d'envoyer d'en-têtes HTTP ; la protection contre l'affichage du site dans un cadre (`frame-ancestors`) n'est donc pas possible, sans grand enjeu ici.
 
 ## Développement
 
-Le site est fait de HTML, CSS et JavaScript écrits à la main, sans étape de build. La seule bibliothèque est [Alpine.js](https://alpinejs.dev/) 3.14.9, copiée dans `vendor/` et vérifiée par empreinte SHA-256. Node ne sert qu'aux tests et au serveur de développement.
+Le site est fait de HTML, CSS et JavaScript écrits à la main, sans étape de build. La seule bibliothèque est [Alpine.js](https://alpinejs.dev/) 3.14.9, copiée dans `vendor/` et vérifiée par empreinte SHA-256. Les polices Playfair Display et Source Sans 3 (licence OFL) sont copiées dans `vendor/fonts/`, avec leurs empreintes dans `vendor/fonts/SHA256SUMS`. Node ne sert qu'aux tests et au serveur de développement.
 
 ```sh
 make setup         # installe Node 26 avec nvm et vérifie l'environnement
@@ -88,7 +89,7 @@ make test-unit     # tests de draw.js seulement
 make test-browser  # tests des pages seulement
 make screenshots   # tests navigateur + captures d'écran dans screenshots/
 make site          # rassemble les fichiers publiés dans _site/
-make doctor        # vérifie Node, Chrome et l'intégrité d'Alpine
+make doctor        # vérifie Node, Chrome et l'intégrité d'Alpine et des polices
 make vendor        # retélécharge Alpine et vérifie son empreinte
 ```
 
@@ -107,7 +108,7 @@ Les tests des pages pilotent un vrai Chrome headless. Ils vérifient le parcours
 | `decor.js` | guirlande, branches et symboles SVG dessinés en code, thème jour / nuit |
 | `theme-init.js` | thème appliqué avant le premier affichage (sans script en ligne, pour la CSP) |
 | `styles.css` | styles communs, thème « nuit de Noël », neige en CSS |
-| `vendor/` | Alpine.js |
+| `vendor/` | Alpine.js, et les polices dans `vendor/fonts/` (avec leurs licences) |
 | `scripts/serve.js` | serveur statique de développement, aussi utilisé par les tests |
 | `test/` | tests `node --test` |
 
@@ -120,4 +121,4 @@ Le workflow [`.github/workflows/pages.yml`](.github/workflows/pages.yml) s'occup
 
 Côté dépôt, la source de Pages doit être réglée sur *GitHub Actions* : *Settings* → *Pages* → *Build and deployment* → *Source : GitHub Actions*. Les actions utilisées sont épinglées par empreinte de commit.
 
-Seules les polices (Playfair Display et Source Sans 3) sont chargées depuis Google Fonts. Tout le reste, décorations comprises, est servi par le dépôt.
+Tout est servi par le dépôt, polices et décorations comprises : le site ne charge rien depuis un autre domaine.

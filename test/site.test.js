@@ -35,6 +35,22 @@ test("make site publie tous les fichiers référencés par les pages", () => {
   for (const f of published) assert.ok(!/^(test|scripts|\.)/.test(f), `${f} ne doit pas être publié`);
 });
 
+test("les polices sont servies par le site, sans requête vers un tiers", () => {
+  const published = siteFiles();
+  const covered = (ref) => published.some((p) => ref === p || ref.startsWith(p + "/"));
+  const css = read("styles.css");
+  const urls = [...css.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)].map((m) => m[1]).filter((u) => !u.startsWith("data:"));
+  assert.ok(urls.some((u) => u.endsWith(".woff2")), "aucune police déclarée dans styles.css");
+  for (const u of urls) {
+    assert.doesNotMatch(u, /^(https?:)?\/\//, `styles.css charge ${u} depuis un autre site`);
+    assert.ok(fs.existsSync(path.join(ROOT, u)), `styles.css référence ${u}, introuvable`);
+    assert.ok(covered(u), `styles.css référence ${u}, absent de SITE_FILES`);
+  }
+  for (const page of PAGES) {
+    assert.doesNotMatch(read(page), /(?:src|href)="(?:https?:)?\/\//, `${page} charge une ressource depuis un autre site`);
+  }
+});
+
 test("les deux pages ont la même CSP stricte, sans script ni style en ligne", () => {
   const csps = PAGES.map((page) => {
     const html = read(page);
@@ -56,6 +72,8 @@ test("les deux pages ont la même CSP stricte, sans script ni style en ligne", (
   assert.deepEqual(csp["base-uri"], ["'none'"]);
   assert.ok(!csp["script-src"].includes("'unsafe-inline'"), "script-src ne doit pas autoriser le code en ligne");
   assert.ok(csp["script-src"].every((s) => ["'self'", "'unsafe-eval'"].includes(s)), "script-src : origine du site seulement");
+  assert.deepEqual(csp["style-src"], ["'self'"], "style-src : origine du site seulement");
+  assert.deepEqual(csp["font-src"], ["'self'"], "font-src : origine du site seulement");
 });
 
 test("aucune donnée de saisie n'est insérée comme HTML par le code", () => {
