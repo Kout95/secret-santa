@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sous le sapin — tirage au sort des cadeaux à distance</title>
+  <meta name="description" content="Organisez votre Père Noël secret à distance : saisissez les participants et les exclusions, lancez le tirage, envoyez à chacun son lien personnel.">
+  <meta name="theme-color" content="#8c1c2c" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0c182b" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='10' y='29' width='44' height='29' rx='3' fill='%238c1c2c'/%3E%3Crect x='6' y='20' width='52' height='11' rx='2.5' fill='%23a3263a'/%3E%3Crect x='29' y='20' width='6' height='38' fill='%23c9973a'/%3E%3Cpath d='M32 20c-6-9-17-9-15-2 1 4 9 3 15 2zM32 20c6-9 17-9 15-2-1 4-9 3-15 2z' fill='%23c9973a'/%3E%3C/svg%3E">
+  <script>
+    try { var t = localStorage.getItem("sous-le-sapin:theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Source+Sans+3:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="decor.js"></script>
+  <script defer src="draw.js"></script>
+  <script defer src="app.js"></script>
+  <script defer src="vendor/alpine-3.14.9.min.js"></script>
+</head>
+<body>
+  <div class="neige" aria-hidden="true"></div>
+  <div class="guirlande" data-guirlande></div>
+  <div class="branches" aria-hidden="true">
+    <svg class="branche branche-gauche"><use href="#branche"/></svg>
+    <svg class="branche branche-droite"><use href="#branche"/></svg>
+  </div>
+
+  <div class="page" x-data="organisateur">
+
+    <header class="entete">
+      <button type="button" class="bouton-theme" data-theme-toggle aria-label="Passer en mode nuit de Noël">
+        <svg class="icone-lune" aria-hidden="true"><use href="#lune"/></svg>
+        <svg class="icone-soleil" aria-hidden="true"><use href="#soleil"/></svg>
+      </button>
+      <a class="marque" href="./">
+        <svg aria-hidden="true"><use href="#cadeau"/></svg>
+        Sous le sapin
+      </a>
+      <h1>Le tirage des cadeaux, <em>à distance</em></h1>
+      <p class="chapeau">Chacun reçoit son propre lien et découvre qui il doit gâter. Personne d'autre ne le voit, pas même vous.</p>
+    </header>
+
+    <div class="separateur" aria-hidden="true"><svg><use href="#flocon"/></svg></div>
+
+    <main>
+      <form class="carte" @submit.prevent="lancer" novalidate>
+
+        <!-- 1. Événement -->
+        <section class="etape" aria-labelledby="t-evt">
+          <span class="etape-num" aria-hidden="true">1</span>
+          <h2 id="t-evt">L'événement</h2>
+          <div class="etape-corps">
+            <p class="aide">Son nom apparaîtra en titre sur chaque lien.</p>
+            <label class="visuellement-cache" for="evt">Nom de l'événement</label>
+            <input id="evt" class="champ" type="text" x-model="evt" maxlength="60" required
+                   placeholder="Noël famille Chouette" autocomplete="off"
+                   :aria-invalid="evtTouched && !evtValid ? 'true' : 'false'"
+                   aria-describedby="evt-compteur"
+                   @blur="evtTouched = true">
+            <span id="evt-compteur" class="compteur" x-text="evt.length + ' / 60'">0 / 60</span>
+          </div>
+        </section>
+
+        <!-- 2. Participants -->
+        <section class="etape" aria-labelledby="t-part">
+          <span class="etape-num" aria-hidden="true">2</span>
+          <h2 id="t-part">Les participants</h2>
+          <div class="etape-corps">
+            <p class="aide">Un prénom par personne. Deux personnes ne peuvent pas porter le même nom : ajoutez une initiale au besoin.</p>
+            <div class="ligne-saisie">
+              <label class="visuellement-cache" for="nouveau">Nom du participant</label>
+              <input id="nouveau" class="champ" type="text" x-model="newName" maxlength="40"
+                     placeholder="Marie" autocomplete="off" enterkeyhint="done"
+                     @keydown.enter.prevent="ajouterParticipant()"
+                     @input="nameError = ''"
+                     :aria-invalid="nameError ? 'true' : 'false'"
+                     aria-describedby="nom-erreur">
+              <button type="button" class="bouton bouton-secondaire" @click="ajouterParticipant()">Ajouter</button>
+            </div>
+            <p id="nom-erreur" class="message-erreur" x-show="nameError" x-text="nameError" role="alert" x-cloak></p>
+
+            <ul class="pastilles" x-show="participants.length" aria-label="Participants" x-cloak>
+              <template x-for="nom in participants" :key="nom">
+                <li class="pastille">
+                  <span x-text="nom"></span>
+                  <button type="button" @click="retirerParticipant(nom)" :aria-label="'Retirer ' + nom" title="Retirer">×</button>
+                </li>
+              </template>
+            </ul>
+            <p class="vide" x-show="!participants.length">Personne pour l'instant.</p>
+            <p class="compteur" x-show="participants.length" x-cloak
+               x-text="participants.length + (participants.length > 1 ? ' participants' : ' participant')"></p>
+          </div>
+        </section>
+
+        <!-- 3. Nombre de tirages -->
+        <section class="etape" aria-labelledby="t-k">
+          <span class="etape-num" aria-hidden="true">3</span>
+          <h2 id="t-k">Le nombre de tirages</h2>
+          <div class="etape-corps">
+            <p class="aide">Combien de personnes chacun doit-il gâter ? Chacun recevra autant de cadeaux qu'il en offre.</p>
+            <div class="tirages">
+              <span>Chacun gâte</span>
+              <span class="stepper" role="group" aria-label="Nombre de tirages par personne">
+                <button type="button" @click="changerK(-1)" :disabled="k <= 1" aria-label="Un tirage de moins">−</button>
+                <output x-text="k" aria-live="polite">1</output>
+                <button type="button" @click="changerK(1)" :disabled="k >= 10" aria-label="Un tirage de plus">+</button>
+              </span>
+              <span x-text="k > 1 ? 'personnes' : 'personne'">personne</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Exclusions -->
+        <section class="etape" aria-labelledby="t-ex">
+          <span class="etape-num" aria-hidden="true">4</span>
+          <h2 id="t-ex">Les exclusions</h2>
+          <div class="etape-corps">
+            <p class="aide">Facultatif. Pour éviter qu'un couple ou des voisins de table se tirent entre eux.</p>
+            <div class="exclusion-form">
+              <label class="visuellement-cache" for="ex-de">Qui</label>
+              <select id="ex-de" class="champ" x-model="exDe" :disabled="participants.length < 2" @change="exError = ''">
+                <option value="">Qui…</option>
+                <template x-for="nom in participants" :key="'de-' + nom">
+                  <option :value="nom" x-text="nom"></option>
+                </template>
+              </select>
+              <span class="relie">ne doit pas tirer</span>
+              <label class="visuellement-cache" for="ex-a">Qui ne doit pas être tiré</label>
+              <select id="ex-a" class="champ" x-model="exA" :disabled="participants.length < 2" @change="exError = ''">
+                <option value="">Qui…</option>
+                <template x-for="nom in participants" :key="'a-' + nom">
+                  <option :value="nom" x-text="nom" :disabled="nom === exDe"></option>
+                </template>
+              </select>
+            </div>
+            <div class="exclusion-actions">
+              <label class="case">
+                <input type="checkbox" x-model="exBoth">
+                Dans les deux sens
+              </label>
+              <button type="button" class="bouton bouton-secondaire bouton-petit" @click="ajouterExclusion()"
+                      :disabled="participants.length < 2">Ajouter l'exclusion</button>
+            </div>
+            <p class="message-erreur" x-show="exError" x-text="exError" role="alert" x-cloak></p>
+
+            <ul class="liste-exclusions" x-show="exclusions.length" aria-label="Exclusions" x-cloak>
+              <template x-for="(ex, i) in exclusions" :key="ex.de + '|' + ex.a + '|' + ex.both">
+                <li>
+                  <span x-show="ex.both"><strong x-text="ex.de"></strong><span class="sens" aria-hidden="true">⇄</span><strong x-text="ex.a"></strong> ne se tirent pas</span>
+                  <span x-show="!ex.both"><strong x-text="ex.de"></strong> ne tire pas <strong x-text="ex.a"></strong></span>
+                  <button type="button" @click="retirerExclusion(i)" :aria-label="'Retirer l\'exclusion ' + libelleExclusion(ex)">Retirer</button>
+                </li>
+              </template>
+            </ul>
+          </div>
+        </section>
+
+        <!-- 5. Réciprocité -->
+        <section class="etape" aria-labelledby="t-rec">
+          <span class="etape-num" aria-hidden="true">5</span>
+          <h2 id="t-rec">La réciprocité</h2>
+          <div class="etape-corps">
+            <label class="interrupteur">
+              <input type="checkbox" x-model="noReciprocity">
+              <span class="piste" aria-hidden="true"></span>
+              <span>
+                <strong>Pas de réciprocité</strong>
+                <small>Si Marie offre à Paul, Paul n'offre pas à Marie.</small>
+              </span>
+            </label>
+          </div>
+        </section>
+
+        <!-- Lancement -->
+        <div class="lancement">
+          <p class="etat" role="status" aria-live="polite"
+             :class="statusClass" x-text="statusText">Ajoutez au moins 2 participants.</p>
+          <button type="submit" class="bouton bouton-primaire bouton-grand" :disabled="!canDraw">
+            <svg aria-hidden="true"><use href="#cadeau"/></svg>
+            <span x-text="drawing ? 'Tirage en cours…' : (links && !stale ? 'Refaire le tirage' : 'Lancer le tirage')">Lancer le tirage</span>
+          </button>
+          <p class="message-erreur" x-show="drawError" x-text="drawError" role="alert" x-cloak></p>
+        </div>
+      </form>
+
+      <!-- Liens à envoyer -->
+      <section class="carte resultats" id="resultats" x-show="links" x-cloak aria-labelledby="t-res" tabindex="-1">
+        <h2 id="t-res">
+          <svg aria-hidden="true" x-show="!stale"><use href="#cadeau"/></svg>
+          <span x-text="stale ? 'La saisie a changé' : 'Le tirage est fait !'"></span>
+        </h2>
+        <template x-if="links && !stale">
+          <div>
+            <p class="aide">Envoyez à chaque participant son lien, et à lui seul. Vous ne voyez pas les résultats : la surprise reste entière, même pour vous.</p>
+            <ul class="liens">
+              <template x-for="item in links" :key="item.name">
+                <li class="lien">
+                  <span class="lien-nom">
+                    <span x-text="item.name"></span>
+                    <small x-show="item.copied || item.shared" x-text="item.shared ? '✓ lien partagé' : '✓ lien copié'"></small>
+                  </span>
+                  <span class="lien-actions">
+                    <button type="button" class="bouton bouton-secondaire bouton-petit" @click="copier(item)"
+                            :aria-label="'Copier le lien de ' + item.name">Copier le lien</button>
+                    <button type="button" class="bouton bouton-primaire bouton-petit" @click="partager(item)"
+                            :aria-label="'Partager le lien de ' + item.name">Partager</button>
+                  </span>
+                </li>
+              </template>
+            </ul>
+            <p class="avertissement">Les résultats ne sont gardés nulle part : si vous fermez cette page, il faudra refaire le tirage et renvoyer tous les liens.</p>
+          </div>
+        </template>
+        <template x-if="links && stale">
+          <div>
+            <p class="aide">Les liens du tirage précédent ne correspondent plus à la saisie. Relancez le tirage pour obtenir de nouveaux liens.</p>
+          </div>
+        </template>
+      </section>
+
+      <div class="separateur" aria-hidden="true"><svg><use href="#flocon"/></svg></div>
+
+      <section aria-labelledby="t-comment">
+        <h2 id="t-comment" class="visuellement-cache">Comment ça marche</h2>
+        <ul class="comment">
+          <li>
+            <svg aria-hidden="true"><use href="#flocon"/></svg>
+            <strong>Vous préparez</strong>
+            <span>Participants, nombre de tirages et exclusions.</span>
+          </li>
+          <li>
+            <svg aria-hidden="true"><use href="#flocon"/></svg>
+            <strong>Le hasard décide</strong>
+            <span>Le tirage se fait dans votre navigateur, rien n'est envoyé à un serveur.</span>
+          </li>
+          <li>
+            <svg aria-hidden="true"><use href="#flocon"/></svg>
+            <strong>Chacun découvre</strong>
+            <span>Chaque lien ouvre un paquet qui ne révèle que son propre tirage.</span>
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <div class="toast" x-show="toast" x-text="toast" x-transition.opacity role="status" aria-live="polite" x-cloak></div>
+  </div>
+
+  <footer class="pied">
+    <p>Sous le sapin ne garde aucun résultat. Le lien de chacun contient son tirage, encodé pour ne pas se lire d'un coup d'œil : ce n'est pas un coffre-fort, mais une enveloppe.</p>
+  </footer>
+</body>
+</html>

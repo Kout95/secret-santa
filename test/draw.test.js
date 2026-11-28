@@ -1,0 +1,352 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const D = require("../draw.js");
+
+/* Générateur pseudo-aléatoire reproductible (mulberry32). */
+function seeded(seed) {
+  return function () {
+    seed |= 0;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* Vérification indépendante de draw.js : chaque règle, écrite à plat. */
+function checkRules(cfg, assignment) {
+  const { participants, k } = cfg;
+  const forbidden = new Set();
+  for (const ex of cfg.exclusions) {
+    forbidden.add(ex.de + "→" + ex.a);
+    if (ex.both) forbidden.add(ex.a + "→" + ex.de);
+  }
+  assert.deepEqual(Object.keys(assignment).sort(), participants.slice().sort());
+  const received = Object.fromEntries(participants.map((p) => [p, 0]));
+  for (const giver of participants) {
+    const list = assignment[giver];
+    assert.equal(list.length, k, `${giver} offre à ${list.length} personnes au lieu de ${k}`);
+    assert.equal(new Set(list).size, k, `${giver} tire deux fois la même personne`);
+    for (const r of list) {
+      assert.ok(participants.includes(r), `${r} inconnu`);
+      assert.notEqual(r, giver, `${giver} se tire soi-même`);
+      assert.ok(!forbidden.has(giver + "→" + r), `exclusion ${giver}→${r} non respectée`);
+      if (cfg.noReciprocity) {
+        assert.ok(!assignment[r].includes(giver), `réciprocité ${giver}⇄${r}`);
+      }
+      received[r]++;
+    }
+  }
+  for (const p of participants) assert.equal(received[p], k, `${p} reçoit ${received[p]} cadeaux`);
+}
+
+/* Énumération complète, pour les petites configurations. */
+function bruteForcePossible(cfg) {
+  const { participants, k } = cfg;
+  const n = participants.length;
+  const allowed = D.buildAllowed(cfg);
+  const combos = (arr, size) => {
+    if (size === 0) return [[]];
+    const res = [];
+    arr.forEach((x, i) => combos(arr.slice(i + 1), size - 1).forEach((c) => res.push([x, ...c])));
+    return res;
+  };
+  const options = [];
+  for (let i = 0; i < n; i++) {
+    const cand = [];
+    for (let j = 0; j < n; j++) if (allowed[i][j]) cand.push(j);
+    options.push(combos(cand, k));
+  }
+  const pick = new Array(n);
+  const rec = (i) => {
+    if (i === n) {
+      const inCount = new Array(n).fill(0);
+      for (let g = 0; g < n; g++) for (const r of pick[g]) inCount[r]++;
+      if (inCount.some((c) => c !== k)) return false;
+      if (cfg.noReciprocity) {
+        for (let g = 0; g < n; g++) for (const r of pick[g]) if (pick[r].includes(g)) return false;
+      }
+      return true;
+    }
+    for (const o of options[i]) {
+      pick[i] = o;
+      if (rec(i + 1)) return true;
+    }
+    return false;
+  };
+  return rec(0);
+}
+
+const famille = {
+  participants: ["Marie", "Paul", "Léa", "Hugo", "Inès", "Tom", "Chloé"],
+  k: 2,
+  exclusions: [
+    { de: "Marie", a: "Paul", both: true },
+    { de: "Léa", a: "Hugo", both: true },
+    { de: "Tom", a: "Chloé", both: false },
+  ],
+  noReciprocity: false,
+};
+
+test("de nombreux tirages respectent toutes les règles (k = 2, exclusions)", () => {
+  const rng = seeded(1);
+  for (let t = 0; t < 300; t++) checkRules(famille, D.draw(famille, { rng }));
+});
+
+test("de nombreux tirages respectent la non-réciprocité", () => {
+  const rng = seeded(2);
+  const cfg = { ...famille, noReciprocity: true };
+  for (let t = 0; t < 300; t++) checkRules(cfg, D.draw(cfg, { rng }));
+});
+
+test("k = 1 et k = 3 fonctionnent aussi", () => {
+  const rng = seeded(3);
+  for (const k of [1, 3]) {
+    const cfg = { ...famille, k };
+    for (let t = 0; t < 100; t++) checkRules(cfg, D.draw(cfg, { rng }));
+  }
+});
+
+test("grand groupe : 60 personnes, k = 5, 40 couples, sans réciprocité, sans s'enliser", () => {
+  const participants = Array.from({ length: 60 }, (_, i) => "Invité " + (i + 1));
+  const exclusions = Array.from({ length: 40 }, (_, e) => ({
+    de: participants[(2 * e) % 60],
+    a: participants[(2 * e + 1) % 60],
+    both: true,
+  }));
+  const cfg = { participants, k: 5, exclusions, noReciprocity: true };
+  const start = Date.now();
+  assert.equal(D.checkFeasibility(cfg).status, "ok");
+  const rng = seeded(8);
+  for (let t = 0; t < 5; t++) checkRules(cfg, D.draw(cfg, { rng }));
+  assert.ok(Date.now() - start < 3000, `trop lent : ${Date.now() - start} ms`);
+});
+
+test("validateAssignment repère un résultat qui enfreint les règles", () => {
+  const cfg = { participants: ["A", "B", "C"], k: 1, exclusions: [], noReciprocity: false };
+  assert.deepEqual(D.validateAssignment(cfg, { A: ["B"], B: ["C"], C: ["A"] }), []);
+  assert.ok(D.validateAssignment(cfg, { A: ["A"], B: ["C"], C: ["B"] }).length > 0);
+  assert.ok(D.validateAssignment(cfg, { A: ["B"], B: ["A"], C: ["A"] }).length > 0);
+  const noRecip = { ...cfg, participants: ["A", "B", "C", "D"], noReciprocity: true };
+  assert.ok(D.validateAssignment(noRecip, { A: ["B"], B: ["A"], C: ["D"], D: ["C"] }).length > 0);
+});
+
+test("le tirage n'a pas de motif devinable (pas de cercle fixe)", () => {
+  const rng = seeded(4);
+  const cfg = { participants: ["A", "B", "C", "D", "E", "F"], k: 1, exclusions: [], noReciprocity: false };
+  const counts = {};
+  const runs = 1200;
+  let circle = 0;
+  for (let t = 0; t < runs; t++) {
+    const res = D.draw(cfg, { rng });
+    counts[res.A[0]] = (counts[res.A[0]] || 0) + 1;
+    // « Chacun offre à la personne suivante » dans l'ordre de saisie.
+    if (cfg.participants.every((p, i) => res[p][0] === cfg.participants[(i + 1) % 6])) circle++;
+  }
+  // A peut tirer chacun des 5 autres, chacun assez souvent.
+  for (const p of ["B", "C", "D", "E", "F"]) {
+    assert.ok(counts[p] > runs * 0.1, `A tire ${p} seulement ${counts[p] || 0} fois sur ${runs}`);
+  }
+  assert.ok(circle < runs * 0.05, "le cercle dans l'ordre de saisie revient trop souvent");
+});
+
+test("impossible : k trop grand", () => {
+  const r = D.checkFeasibility({ participants: ["Marie", "Paul", "Léa"], k: 3, exclusions: [], noReciprocity: false });
+  assert.equal(r.status, "impossible");
+  assert.match(r.message, /Avec 3 tirages, il faut au moins 4 participants/);
+  assert.throws(() => D.draw({ participants: ["Marie", "Paul", "Léa"], k: 3, exclusions: [] }));
+});
+
+test("impossible : une personne n'a pas assez de destinataires", () => {
+  const r = D.checkFeasibility({
+    participants: ["Marie", "Paul", "Léa", "Hugo"],
+    k: 3,
+    exclusions: [{ de: "Marie", a: "Paul", both: false }],
+    noReciprocity: false,
+  });
+  assert.equal(r.status, "impossible");
+  assert.equal(r.message, "Avec 3 tirages, Marie n'a que 2 destinataires possibles.");
+});
+
+test("impossible : une personne n'a pas assez d'offreurs possibles", () => {
+  const r = D.checkFeasibility({
+    participants: ["Marie", "Paul", "Léa", "Hugo"],
+    k: 2,
+    exclusions: [
+      { de: "Paul", a: "Marie", both: false },
+      { de: "Léa", a: "Marie", both: false },
+    ],
+    noReciprocity: false,
+  });
+  assert.equal(r.status, "impossible");
+  assert.match(r.message, /Marie ne peut être tiré·e que par 1 personne/);
+});
+
+test("impossible : trop d'exclusions, détecté par le flot", () => {
+  // Marie et Paul ne peuvent offrir qu'à Léa, qui ne reçoit qu'un cadeau.
+  const cfg = {
+    participants: ["Marie", "Paul", "Léa", "Hugo"],
+    k: 1,
+    exclusions: [
+      { de: "Marie", a: "Paul", both: true },
+      { de: "Marie", a: "Hugo", both: false },
+      { de: "Paul", a: "Hugo", both: false },
+    ],
+    noReciprocity: false,
+  };
+  const r = D.checkFeasibility(cfg);
+  assert.equal(r.status, "impossible");
+  assert.match(r.message, /Trop d'exclusions/);
+  assert.match(r.message, /Marie/);
+  assert.match(r.message, /Paul/);
+});
+
+test("impossible : non-réciprocité avec trop peu de participants", () => {
+  const r = D.checkFeasibility({ participants: ["Marie", "Paul", "Léa", "Hugo"], k: 2, exclusions: [], noReciprocity: true });
+  assert.equal(r.status, "impossible");
+  assert.match(r.message, /Sans réciprocité, avec 2 tirages, il faut au moins 5 participants/);
+});
+
+test("impossible : non-réciprocité, détecté par la recherche exhaustive", () => {
+  // Marie ne peut offrir qu'à Paul ; seul Hugo peut offrir à Léa ; sans réciprocité
+  // Léa doit alors offrir à Paul, qui recevrait deux cadeaux.
+  const cfg = {
+    participants: ["Marie", "Paul", "Léa", "Hugo"],
+    k: 1,
+    exclusions: [
+      { de: "Léa", a: "Marie", both: true },
+      { de: "Paul", a: "Léa", both: false },
+      { de: "Marie", a: "Hugo", both: false },
+    ],
+    noReciprocity: true,
+  };
+  assert.equal(D.checkFeasibility({ ...cfg, noReciprocity: false }).status, "ok");
+  const r = D.checkFeasibility(cfg);
+  assert.equal(r.status, "impossible");
+  assert.match(r.message, /Sans réciprocité, aucune répartition/);
+});
+
+test("limite de temps atteinte : « probablement impossible », jamais « impossible »", () => {
+  const cfg = { ...famille, noReciprocity: true };
+  const r = D.checkFeasibility(cfg, { timeLimitMs: -1 });
+  assert.equal(r.status, "probably-impossible");
+  assert.match(r.message, /probablement impossible/);
+});
+
+test("la faisabilité correspond à une énumération complète sur de petits cas", () => {
+  const rng = seeded(5);
+  const letters = ["A", "B", "C", "D", "E"];
+  let possible = 0, impossible = 0;
+  for (let t = 0; t < 400; t++) {
+    const n = 2 + Math.floor(rng() * 4);
+    const k = 1 + Math.floor(rng() * 2);
+    const participants = letters.slice(0, n);
+    const exclusions = [];
+    const ne = Math.floor(rng() * 6);
+    for (let e = 0; e < ne; e++) {
+      const a = Math.floor(rng() * n), b = Math.floor(rng() * n);
+      if (a !== b) exclusions.push({ de: participants[a], a: participants[b], both: rng() < 0.3 });
+    }
+    const cfg = { participants, k, exclusions, noReciprocity: rng() < 0.5 };
+    const expected = k <= n - 1 && bruteForcePossible(cfg);
+    const r = D.checkFeasibility(cfg, { timeLimitMs: 5000 });
+    assert.equal(r.status, expected ? "ok" : "impossible", JSON.stringify(cfg) + " → " + r.message);
+    if (expected) {
+      possible++;
+      checkRules(cfg, D.draw(cfg, { rng }));
+    } else {
+      impossible++;
+    }
+  }
+  assert.ok(possible > 50 && impossible > 50, `cas peu variés : ${possible} possibles, ${impossible} impossibles`);
+});
+
+test("accents : noms, nom d'événement et liens", () => {
+  const cfg = {
+    participants: ["Éloïse", "Zoé", "Gaëlle", "Noël", "François", "Ångström"],
+    k: 2,
+    exclusions: [{ de: "Éloïse", a: "Noël", both: true }],
+    noReciprocity: true,
+  };
+  const rng = seeded(6);
+  for (let t = 0; t < 50; t++) checkRules(cfg, D.draw(cfg, { rng }));
+  const evt = "Noël chez Mémé 🎄";
+  const payload = { evt, de: "Éloïse", a: ["Zoé", "François"] };
+  const code = D.encodeResult(payload);
+  assert.match(code, /^[A-Za-z0-9_-]+$/, "base64url sans + / =");
+  assert.deepEqual(D.decodeResult(code), payload);
+  assert.deepEqual(D.decodeResult("#" + code), payload);
+  // Le format JSON est bien celui annoncé, plus le sel aléatoire « s ».
+  const json = JSON.parse(Buffer.from(code, "base64url").toString("utf8"));
+  assert.deepEqual(Object.keys(json), ["evt", "de", "a", "s"]);
+  assert.deepEqual({ evt: json.evt, de: json.de, a: json.a }, payload);
+  // Un lien sans sel (format de base) reste lisible.
+  const plain = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  assert.deepEqual(D.decodeResult(plain), payload);
+});
+
+test("un participant ne peut pas reconstruire le lien d'un autre", () => {
+  const evt = "Noël famille Chouette";
+  const participants = ["Marie", "Paul", "Léa", "Hugo", "Inès"];
+  const cfg = { participants, k: 2, exclusions: [], noReciprocity: false };
+  const assignment = D.draw(cfg);
+  const links = Object.fromEntries(participants.map((p) => [p, D.encodeResult({ evt, de: p, a: assignment[p] })]));
+
+  // Marie connaît le format et son propre lien : elle fabrique tous les liens possibles pour Paul.
+  const others = participants.filter((p) => p !== "Paul");
+  const candidates = [];
+  for (let i = 0; i < others.length; i++) {
+    for (let j = i + 1; j < others.length; j++) {
+      for (const a of [[others[i], others[j]], [others[j], others[i]]]) {
+        candidates.push(D.encodeResult({ evt, de: "Paul", a }));
+        candidates.push(Buffer.from(JSON.stringify({ evt, de: "Paul", a })).toString("base64url"));
+      }
+    }
+  }
+  assert.ok(!candidates.includes(links.Paul), "le lien de Paul a pu être reconstruit");
+
+  // Le même tirage encodé deux fois donne deux liens différents.
+  assert.notEqual(D.encodeResult({ evt, de: "Paul", a: assignment.Paul }), links.Paul);
+
+  // Les sels sont indépendants d'un lien à l'autre (128 bits, jamais répétés).
+  const salts = new Set();
+  for (let t = 0; t < 2000; t++) salts.add(D.randomSalt());
+  assert.equal(salts.size, 2000);
+  for (const s of salts) assert.match(s, /^[A-Za-z0-9_-]{22}$/);
+  const marie = JSON.parse(Buffer.from(links.Marie, "base64url").toString("utf8"));
+  const paul = JSON.parse(Buffer.from(links.Paul, "base64url").toString("utf8"));
+  assert.notEqual(marie.s, paul.s);
+
+  // Le lien de Marie ne contient que son propre tirage.
+  assert.deepEqual(Object.keys(marie), ["evt", "de", "a", "s"]);
+  assert.deepEqual(marie.a, assignment.Marie);
+});
+
+test("doublons : la casse ne distingue pas deux noms", () => {
+  assert.equal(D.nameKey("  Léa "), D.nameKey("léa"));
+  assert.equal(D.nameKey("Léa"), D.nameKey("Léa"), "forme décomposée = forme composée");
+  assert.notEqual(D.nameKey("Léa"), D.nameKey("Lea"));
+});
+
+test("liens abîmés : null, jamais d'exception", () => {
+  const good = D.encodeResult({ evt: "Noël", de: "Marie", a: ["Paul"] });
+  const bad = [
+    "", "#", "%%%", "abc", "!!!!", good.slice(0, -3), good + "x",
+    Buffer.from("pas du json").toString("base64url"),
+    Buffer.from(JSON.stringify({ evt: "Noël", de: "Marie" })).toString("base64url"),
+    Buffer.from(JSON.stringify({ evt: "Noël", de: "Marie", a: [] })).toString("base64url"),
+    Buffer.from(JSON.stringify({ evt: "", de: "Marie", a: ["Paul"] })).toString("base64url"),
+    Buffer.from(JSON.stringify({ evt: "Noël", de: "Marie", a: [3] })).toString("base64url"),
+    Buffer.from(JSON.stringify(null)).toString("base64url"),
+    Buffer.from([0xff, 0xfe, 0xfd]).toString("base64url"),
+    undefined, null, 42,
+  ];
+  for (const b of bad) assert.equal(D.decodeResult(b), null, `accepté à tort : ${b}`);
+});
+
+test("joinNames écrit une liste en français", () => {
+  assert.equal(D.joinNames(["Paul"]), "Paul");
+  assert.equal(D.joinNames(["Paul", "Léa"]), "Paul et Léa");
+  assert.equal(D.joinNames(["Paul", "Léa", "Max"]), "Paul, Léa et Max");
+});

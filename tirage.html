@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sous le sapin — ton tirage</title>
+  <meta name="description" content="Ton tirage de Père Noël secret t'attend dans un paquet. Ouvre-le quand personne ne regarde.">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#8c1c2c" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0c182b" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='10' y='29' width='44' height='29' rx='3' fill='%238c1c2c'/%3E%3Crect x='6' y='20' width='52' height='11' rx='2.5' fill='%23a3263a'/%3E%3Crect x='29' y='20' width='6' height='38' fill='%23c9973a'/%3E%3Cpath d='M32 20c-6-9-17-9-15-2 1 4 9 3 15 2zM32 20c6-9 17-9 15-2-1 4-9 3-15 2z' fill='%23c9973a'/%3E%3C/svg%3E">
+  <script>
+    try { var t = localStorage.getItem("sous-le-sapin:theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,600;1,700&family=Source+Sans+3:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="decor.js"></script>
+  <script defer src="draw.js"></script>
+  <script defer src="app.js"></script>
+  <script defer src="vendor/alpine-3.14.9.min.js"></script>
+</head>
+<body>
+  <div class="neige" aria-hidden="true"></div>
+  <div class="guirlande" data-guirlande></div>
+  <div class="branches" aria-hidden="true">
+    <svg class="branche branche-gauche"><use href="#branche"/></svg>
+    <svg class="branche branche-droite"><use href="#branche"/></svg>
+  </div>
+
+  <div class="page" x-data="revelation">
+
+    <header class="entete">
+      <button type="button" class="bouton-theme" data-theme-toggle aria-label="Passer en mode nuit de Noël">
+        <svg class="icone-lune" aria-hidden="true"><use href="#lune"/></svg>
+        <svg class="icone-soleil" aria-hidden="true"><use href="#soleil"/></svg>
+      </button>
+      <a class="marque" href="./">
+        <svg aria-hidden="true"><use href="#cadeau"/></svg>
+        Sous le sapin
+      </a>
+    </header>
+
+    <main class="carte revelation">
+      <noscript><p>Active JavaScript pour ouvrir ton paquet.</p></noscript>
+
+      <!-- Lien valide -->
+      <template x-if="data">
+        <div>
+          <h1 class="evenement" x-text="data.evt"></h1>
+          <p class="pour">Tirage de <strong x-text="data.de"></strong></p>
+
+          <button type="button" class="paquet" :class="{ ouvert: ouvert }" @click="ouvrir()"
+                  :aria-disabled="ouvert ? 'true' : 'false'"
+                  :aria-label="ouvert ? 'Paquet ouvert' : 'Révéler mon tirage'">
+            <svg viewBox="0 0 200 200" aria-hidden="true" focusable="false">
+              <defs>
+                <radialGradient id="lueur-or" cx="50%" cy="50%" r="50%">
+                  <stop offset="0" stop-color="#ffe7a8" stop-opacity=".95"/>
+                  <stop offset=".45" stop-color="#e2b65a" stop-opacity=".45"/>
+                  <stop offset="1" stop-color="#e2b65a" stop-opacity="0"/>
+                </radialGradient>
+              </defs>
+              <circle class="lueur" cx="100" cy="88" r="82" fill="url(#lueur-or)"/>
+
+              <g class="boite">
+                <ellipse cx="100" cy="190" rx="70" ry="6" fill="#000" opacity=".12"/>
+                <rect x="36" y="94" width="128" height="94" rx="6" fill="var(--paquet)"/>
+                <rect x="130" y="94" width="34" height="94" rx="6" fill="#000" opacity=".12"/>
+                <g fill="#fff8ee" opacity=".18">
+                  <circle cx="56" cy="114" r="3"/><circle cx="74" cy="140" r="3"/><circle cx="54" cy="166" r="3"/>
+                  <circle cx="128" cy="118" r="3"/><circle cx="146" cy="146" r="3"/><circle cx="126" cy="170" r="3"/>
+                </g>
+                <rect x="91" y="94" width="18" height="94" fill="var(--or)"/>
+                <rect x="104" y="94" width="5" height="94" fill="var(--or-sombre)" opacity=".5"/>
+              </g>
+
+              <g class="couvercle">
+                <rect x="28" y="72" width="144" height="28" rx="5" fill="var(--paquet-couvercle)"/>
+                <rect x="28" y="92" width="144" height="8" rx="3" fill="#000" opacity=".12"/>
+                <rect x="91" y="72" width="18" height="28" fill="var(--or)"/>
+                <path d="M100 72C84 42 52 44 60 62c4 10 24 12 40 10z" fill="var(--or)" stroke="var(--or-sombre)" stroke-width="2"/>
+                <path d="M100 72c16-30 48-28 40-10-4 10-24 12-40 10z" fill="var(--or)" stroke="var(--or-sombre)" stroke-width="2"/>
+                <path d="M96 74l-12 22M104 74l12 22" stroke="var(--or)" stroke-width="7" stroke-linecap="round"/>
+                <ellipse cx="100" cy="71" rx="9" ry="7" fill="var(--or-sombre)"/>
+              </g>
+
+              <g fill="var(--or)">
+                <path class="etincelle" d="M40 30l2.4 7.6L50 40l-7.6 2.4L40 50l-2.4-7.6L30 40l7.6-2.4z"/>
+                <path class="etincelle" d="M160 24l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>
+                <path class="etincelle" d="M100 4l2.4 7.6L110 14l-7.6 2.4L100 24l-2.4-7.6L90 14l7.6-2.4z"/>
+                <path class="etincelle" d="M18 92l2 6 6 2-6 2-2 6-2-6-6-2 6-2z"/>
+                <path class="etincelle" d="M182 80l2.4 7.6L192 90l-7.6 2.4L182 100l-2.4-7.6L172 90l7.6-2.4z"/>
+              </g>
+            </svg>
+            <span class="paquet-libelle" x-show="!ouvert">Révéler</span>
+            <span class="paquet-indice" x-show="!ouvert">Ouvre ton paquet quand personne ne regarde.</span>
+          </button>
+
+          <template x-if="revele">
+            <div id="destinataires" class="destinataires" tabindex="-1" aria-live="polite">
+              <p class="intro">Cette année, tu gâtes</p>
+              <ul class="noms">
+                <template x-for="nom in data.a" :key="nom">
+                  <li x-text="nom"></li>
+                </template>
+              </ul>
+              <p class="chut">Chut ! Garde le secret jusqu'au jour J.</p>
+              <p><button type="button" class="bouton bouton-secondaire bouton-petit" @click="refermer()">Refermer le paquet</button></p>
+            </div>
+          </template>
+        </div>
+      </template>
+
+      <!-- Lien abîmé ou vide -->
+      <template x-if="!data">
+        <div class="lien-abime">
+          <svg aria-hidden="true"><use href="#flocon"/></svg>
+          <h1 x-text="vide ? 'Aucun tirage dans ce lien' : 'Ce lien semble abîmé'"></h1>
+          <p x-show="!vide">Il manque peut-être un morceau. Vérifie que tu as copié le lien en entier, ou demande à l'organisateur de te le renvoyer.</p>
+          <p x-show="vide">Cette page sert à ouvrir un tirage reçu par lien. Pour organiser un Père Noël secret, c'est par ici.</p>
+          <a class="bouton bouton-primaire" href="./">Organiser un tirage</a>
+        </div>
+      </template>
+    </main>
+  </div>
+
+  <footer class="pied">
+    <p>Sous le sapin ne garde aucun résultat : ton tirage voyage uniquement dans ton lien.</p>
+  </footer>
+</body>
+</html>

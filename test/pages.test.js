@@ -1,0 +1,461 @@
+"use strict";
+/*
+ * Vérification des deux pages dans un Chrome headless, sans dépendance :
+ * un petit serveur statique et le protocole DevTools via le WebSocket de Node (≥ 22).
+ * Ignoré si Chrome est introuvable (variable CHROME_PATH pour l'indiquer).
+ * SCREENSHOT_DIR=… enregistre des captures d'écran pour un contrôle visuel.
+ */
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+const D = require("../draw.js");
+const { createServer } = require("../scripts/serve.js");
+
+const CANDIDATES = [
+  process.env.CHROME_PATH,
+  "/usr/bin/google-chrome",
+  "/usr/bin/google-chrome-stable",
+  "/usr/bin/chromium",
+  "/usr/bin/chromium-browser",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+].filter(Boolean);
+const CHROME = CANDIDATES.find((p) => fs.existsSync(p));
+const SKIP = !CHROME ? "Chrome introuvable" : typeof WebSocket === "undefined" ? "Node ≥ 22 requis" : false;
+const SHOTS = process.env.SCREENSHOT_DIR;
+
+/* ---------------- Serveur statique (le même que `make dev`) ---------------- */
+
+function startServer() {
+  const server = createServer();
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
+}
+
+/* ---------------- Client DevTools minimal ---------------- */
+
+async function launchChrome() {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "sous-le-sapin-chrome-"));
+  const proc = spawn(CHROME, [
+    "--headless=new",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${profile}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-gpu",
+    "--hide-scrollbars",
+    "--window-size=1280,900",
+    // Les runners Ubuntu récents bloquent le bac à sable de Chrome (AppArmor).
+    ...(process.env.CI ? ["--no-sandbox"] : []),
+    "about:blank",
+  ]);
+  const kill = () => {
+    proc.kill();
+    fs.rmSync(profile, { recursive: true, force: true });
+  };
+  let ws;
+  try {
+    const wsUrl = await new Promise((resolve, reject) => {
+      let buf = "";
+      const timer = setTimeout(() => reject(new Error("Chrome ne répond pas")), 20000);
+      proc.stderr.on("data", (d) => {
+        buf += d;
+        const m = buf.match(/DevTools listening on (ws:\/\/\S+)/);
+        if (m) {
+          clearTimeout(timer);
+          resolve(m[1]);
+        }
+      });
+      proc.on("exit", () => {
+        clearTimeout(timer);
+        reject(new Error("Chrome s'est arrêté : " + buf));
+      });
+    });
+    ws = new WebSocket(wsUrl);
+    await new Promise((resolve, reject) => {
+      ws.onopen = resolve;
+      ws.onerror = () => reject(new Error("Connexion à Chrome impossible"));
+    });
+  } catch (e) {
+    kill();
+    throw e;
+  }
+  let id = 0;
+  const pending = new Map();
+  const listeners = [];
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.id && pending.has(msg.id)) {
+      const { resolve, reject } = pending.get(msg.id);
+      pending.delete(msg.id);
+      msg.error ? reject(new Error(msg.error.message)) : resolve(msg.result);
+    } else if (msg.method) {
+      listeners.forEach((fn) => fn(msg));
+    }
+  };
+  const send = (method, params = {}, sessionId) =>
+    new Promise((resolve, reject) => {
+      const mid = ++id;
+      pending.set(mid, { resolve, reject });
+      ws.send(JSON.stringify({ id: mid, method, params, sessionId }));
+    });
+  const close = () => {
+    try { ws.close(); } catch (e) { /* déjà fermé */ }
+    kill();
+  };
+  return { send, listeners, close };
+}
+
+async function openPage(browser, { width = 1280, height = 900, mobile = false, reducedMotion = false, dark = false } = {}) {
+  const { targetId } = await browser.send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await browser.send("Target.attachToTarget", { targetId, flatten: true });
+  const send = (m, p) => browser.send(m, p, sessionId);
+  const errors = [];
+  browser.listeners.push((msg) => {
+    if (msg.sessionId !== sessionId) return;
+    if (msg.method === "Runtime.exceptionThrown") errors.push(msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text);
+    if (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error") errors.push(msg.params.args.map((a) => a.value ?? a.description).join(" "));
+    if (msg.method === "Log.entryAdded" && msg.params.entry.level === "error" && !/fonts\.(googleapis|gstatic)/.test(msg.params.entry.url || "")) errors.push(msg.params.entry.text);
+  });
+  await send("Page.enable");
+  await send("Runtime.enable");
+  await send("Log.enable");
+  await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: mobile ? 2 : 1, mobile });
+  await send("Emulation.setEmulatedMedia", {
+    features: [
+      { name: "prefers-reduced-motion", value: reducedMotion ? "reduce" : "no-preference" },
+      { name: "prefers-color-scheme", value: dark ? "dark" : "light" },
+    ],
+  });
+
+  const evaluate = async (fn, ...args) => {
+    const expression = `(${fn})(...${JSON.stringify(args)})`;
+    const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error("Erreur dans la page : " + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
+    return r.result.value;
+  };
+  const waitFor = async (fn, what, timeout = 8000, ...args) => {
+    const end = Date.now() + timeout;
+    for (;;) {
+      const v = await evaluate(fn, ...args);
+      if (v) return v;
+      if (Date.now() > end) throw new Error("Délai dépassé : " + what);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  };
+  const goto = async (url) => {
+    await send("Page.navigate", { url });
+    await waitFor(
+      () => document.readyState === "complete" && !!window.Alpine && !!document.querySelector("[x-data]")?._x_dataStack,
+      "chargement de " + url
+    );
+    await new Promise((r) => setTimeout(r, 150));
+  };
+  const screenshot = async (name) => {
+    if (!SHOTS) return;
+    fs.mkdirSync(SHOTS, { recursive: true });
+    const { data } = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true });
+    fs.writeFileSync(path.join(SHOTS, name + ".png"), Buffer.from(data, "base64"));
+  };
+  const close = () => browser.send("Target.closeTarget", { targetId });
+  return { send, evaluate, waitFor, goto, screenshot, errors, close };
+}
+
+/* ---------------- Actions dans la page ---------------- */
+
+const fill = (selector, value) => {
+  const el = document.querySelector(selector);
+  el.value = value;
+  el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+  return true;
+};
+const click = (selector) => {
+  const el = document.querySelector(selector);
+  if (!el) throw new Error("introuvable : " + selector);
+  el.click();
+  return true;
+};
+const clickText = (text) => {
+  const el = [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === text && !b.disabled);
+  if (!el) throw new Error("bouton introuvable : " + text);
+  el.click();
+  return true;
+};
+
+/** Contrôle de contraste WCAG sur les textes visibles. Retourne les échecs. */
+const contrastFailures = () => {
+  const parse = (c) => {
+    const m = c.match(/rgba?\(([^)]+)\)/);
+    if (!m) return null;
+    const [r, g, b, a = 1] = m[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+    return { r, g, b, a };
+  };
+  const lum = ({ r, g, b }) => {
+    const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+  };
+  const bgOf = (el) => {
+    for (let e = el; e; e = e.parentElement) {
+      const c = parse(getComputedStyle(e).backgroundColor);
+      if (c && c.a > 0.9) return c;
+    }
+    return parse(getComputedStyle(document.body).backgroundColor);
+  };
+  const failures = [];
+  const nodes = document.querySelectorAll("h1, h2, h3, p, label, button, a, li, span, strong, small, output");
+  for (const el of nodes) {
+    const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+    if (!own) continue;
+    const cs = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    if (cs.visibility === "hidden" || rect.width === 0 || el.closest("[aria-hidden=true], .visuellement-cache")) continue;
+    if (el.disabled || el.closest("button:disabled")) continue;
+    const fg = parse(cs.color);
+    const bg = bgOf(el);
+    const L1 = lum(fg), L2 = lum(bg);
+    const ratio = (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+    const size = parseFloat(cs.fontSize);
+    const large = size >= 24 || (size >= 18.66 && Number(cs.fontWeight) >= 700);
+    if (ratio < (large ? 3 : 4.5)) failures.push(`${el.tagName}.${el.className} « ${el.textContent.trim().slice(0, 30)} » : ${ratio.toFixed(2)}`);
+  }
+  return failures;
+};
+
+// En émulation mobile, la zone d'affichage s'élargit pour suivre un contenu qui déborde :
+// on compare donc à la largeur réelle de l'écran.
+const noHorizontalScroll = () =>
+  window.innerWidth <= screen.width && document.documentElement.scrollWidth <= screen.width;
+
+/* ---------------- Tests ---------------- */
+
+test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async (t) => {
+  const server = await startServer();
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `http://127.0.0.1:${server.address().port}/`;
+  const browser = await launchChrome();
+  t.after(() => browser.close());
+
+  let links = [];
+
+  await t.test("organisateur : saisie, contrôles et tirage", async () => {
+    const page = await openPage(browser);
+    await page.goto(base + "index.html");
+    await page.evaluate(() => localStorage.clear());
+    await page.goto(base + "index.html");
+
+    const button = () => document.querySelector("button[type=submit]").disabled;
+    const status = () => document.querySelector(".etat").textContent.trim();
+
+    assert.equal(await page.evaluate(button), true, "bouton désactivé au départ");
+    assert.match(await page.evaluate(status), /Donnez un nom à l'événement/);
+
+    await page.evaluate(fill, "#evt", "Noël famille Chouette");
+    for (const name of ["Marie", "Paul", "Léa", "Hugo", "Éloïse"]) {
+      await page.evaluate(fill, "#nouveau", name);
+      await page.evaluate(clickText, "Ajouter");
+    }
+    // Doublon refusé, même avec une autre casse.
+    await page.evaluate(fill, "#nouveau", "  marie ");
+    await page.evaluate(clickText, "Ajouter");
+    assert.match(await page.evaluate(() => document.querySelector("#nom-erreur").textContent), /« Marie » est déjà dans la liste/);
+    assert.equal(await page.evaluate(() => document.querySelectorAll(".pastille").length), 5);
+
+    // k trop grand pour Marie une fois l'exclusion posée.
+    await page.evaluate(clickText, "+");
+    await page.evaluate(clickText, "+");
+    await page.evaluate(clickText, "+");
+    await page.evaluate(fill, "#ex-de", "Marie");
+    await page.evaluate(fill, "#ex-a", "Paul");
+    await page.evaluate(clickText, "Ajouter l'exclusion");
+    await page.waitFor(() => document.querySelector(".liste-exclusions li"), "exclusion affichée");
+    assert.equal(await page.evaluate(button), true);
+    assert.equal(await page.evaluate(status), "Avec 4 tirages, Marie n'a que 3 destinataires possibles.");
+
+    await page.evaluate(clickText, "−");
+    await page.evaluate(clickText, "−");
+    assert.equal(await page.evaluate(() => document.querySelector(".stepper output").textContent), "2");
+    // Sans réciprocité, Marie (exclue avec Paul) n'a que 3 personnes pour 2 + 2 liens.
+    await page.evaluate(click, ".interrupteur input");
+    await page.waitFor(() => document.querySelector(".etat").textContent.includes("Sans réciprocité"), "message non-réciprocité");
+    assert.equal(await page.evaluate(button), true);
+    assert.equal(
+      await page.evaluate(status),
+      "Sans réciprocité, Marie doit être relié·e à 4 personnes différentes mais n'en a que 3 possibles."
+    );
+    await page.evaluate(fill, "#nouveau", "Tom");
+    await page.evaluate(clickText, "Ajouter");
+    await page.waitFor(() => !document.querySelector("button[type=submit]").disabled, "bouton activé");
+    assert.match(await page.evaluate(status), /Tout est prêt : 6 participants, 2 tirages chacun/);
+    await page.screenshot("index-saisie");
+
+    // La saisie est gardée, sans résultat.
+    const cfg = {
+      participants: ["Marie", "Paul", "Léa", "Hugo", "Éloïse", "Tom"],
+      k: 2,
+      exclusions: [{ de: "Marie", a: "Paul", both: true }],
+      noReciprocity: true,
+    };
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("sous-le-sapin:saisie:v1")));
+    assert.deepEqual(saved, { evt: "Noël famille Chouette", ...cfg });
+
+    // Tirage.
+    await page.evaluate(click, "button[type=submit]");
+    await page.waitFor(() => document.querySelectorAll(".lien").length === 6, "liens affichés");
+    const shown = await page.evaluate(() => document.querySelector("#resultats").innerText);
+    assert.doesNotMatch(shown, /→|offre à|gâte/i, "aucun résultat montré à l'organisateur");
+    links = await page.evaluate(() => Alpine.$data(document.querySelector("[x-data]")).links.map((l) => ({ name: l.name, url: l.url })));
+    const assignment = {};
+    for (const l of links) {
+      const u = new URL(l.url);
+      assert.equal(u.pathname, "/tirage.html");
+      const data = D.decodeResult(u.hash);
+      assert.equal(data.evt, "Noël famille Chouette");
+      assert.equal(data.de, l.name);
+      assignment[data.de] = data.a;
+    }
+    assert.deepEqual(D.validateAssignment(cfg, assignment), []);
+    const storage = await page.evaluate(() => JSON.stringify(localStorage));
+    assert.doesNotMatch(storage, /tirage\.html|"a":/, "aucun résultat dans localStorage");
+
+    // Copier et partager.
+    await page.evaluate(() => {
+      window.__copie = [];
+      window.__partage = [];
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: async (t) => window.__copie.push(t) }, configurable: true });
+      navigator.share = async (d) => window.__partage.push(d);
+    });
+    await page.evaluate(() => document.querySelector(".lien .bouton-secondaire").click());
+    await page.waitFor(() => window.__copie.length === 1, "copie");
+    assert.equal(await page.evaluate(() => window.__copie[0]), links[0].url);
+    await page.evaluate(() => document.querySelector(".lien .bouton-primaire").click());
+    await page.waitFor(() => window.__partage.length === 1, "partage");
+    const shared = await page.evaluate(() => window.__partage[0]);
+    assert.equal(shared.text, "Ton tirage pour Noël famille Chouette 🎁");
+    assert.equal(shared.url, links[0].url);
+    await page.screenshot("index-liens");
+
+    // Une modification rend les liens obsolètes.
+    await page.evaluate(fill, "#evt", "Noël famille Chouette 2");
+    await page.waitFor(() => document.querySelector("#resultats h2").textContent.includes("La saisie a changé"), "liens obsolètes");
+
+    // Rechargement : saisie restaurée, aucun lien.
+    await page.goto(base + "index.html");
+    assert.equal(await page.evaluate(() => document.querySelector("#evt").value), "Noël famille Chouette 2");
+    assert.equal(await page.evaluate(() => document.querySelectorAll(".pastille").length), 6);
+    assert.equal(await page.evaluate(() => document.querySelectorAll(".lien").length), 0);
+
+    // Nom d'événement vide : bouton désactivé.
+    await page.evaluate(fill, "#evt", "   ");
+    assert.equal(await page.evaluate(button), true);
+    assert.match(await page.evaluate(status), /Donnez un nom/);
+
+    // localStorage illisible : la page fonctionne quand même.
+    await page.evaluate(() => localStorage.setItem("sous-le-sapin:saisie:v1", "{pas du json"));
+    await page.goto(base + "index.html");
+    assert.equal(await page.evaluate(() => document.querySelectorAll(".pastille").length), 0);
+
+    assert.deepEqual(page.errors, [], "aucune erreur JavaScript");
+    await page.close();
+  });
+
+  await t.test("participant : le paquet révèle les noms au clic seulement", async () => {
+    const page = await openPage(browser);
+    const mine = links.find((l) => D.decodeResult(new URL(l.url).hash).a.length === 2);
+    const data = D.decodeResult(new URL(mine.url).hash);
+    await page.goto(mine.url);
+    assert.equal(await page.evaluate(() => document.querySelector("h1").textContent), "Noël famille Chouette");
+    assert.equal(await page.evaluate(() => document.querySelector(".pour").textContent.trim()), `Tirage de ${data.de}`);
+    assert.equal(await page.evaluate(() => document.querySelector("#destinataires")), null);
+    const html = await page.evaluate(() => document.body.innerHTML);
+    for (const name of data.a) assert.ok(!html.includes(`>${name}<`), `${name} visible avant le clic`);
+    await page.screenshot("tirage-ferme");
+
+    await page.evaluate(click, ".paquet");
+    await page.waitFor(() => document.querySelectorAll("#destinataires .noms li").length > 0, "révélation", 4000);
+    const names = await page.evaluate(() => [...document.querySelectorAll("#destinataires .noms li")].map((li) => li.textContent));
+    assert.deepEqual(names, data.a);
+    await new Promise((r) => setTimeout(r, 700));
+    await page.screenshot("tirage-ouvert");
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+
+  await t.test("participant : lien abîmé ou vide, sans erreur JavaScript", async () => {
+    const page = await openPage(browser);
+    for (const hash of ["#abc", "#%%%", "#" + links[0].url.split("#")[1].slice(0, -6), "#eyJldnQiOjF9"]) {
+      await page.goto(base + "tirage.html" + hash);
+      await page.waitFor(() => document.querySelector("h1")?.textContent === "Ce lien semble abîmé", "message lien abîmé " + hash);
+    }
+    await page.screenshot("tirage-abime");
+    await page.goto(base + "tirage.html");
+    await page.waitFor(() => document.querySelector("h1")?.textContent === "Aucun tirage dans ce lien", "message lien vide");
+    // Changer le # sur la même page met à jour l'affichage.
+    await page.evaluate((u) => (location.hash = u.split("#")[1]), links[0].url);
+    await page.waitFor(() => document.querySelector(".pour"), "lecture après hashchange");
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+
+  await t.test("moins d'animations : pas de neige, révélation immédiate", async () => {
+    const page = await openPage(browser, { reducedMotion: true });
+    await page.goto(links[1].url);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".neige")).display), "none");
+    await page.evaluate(click, ".paquet");
+    await page.waitFor(() => document.querySelector("#destinataires"), "révélation immédiate", 300);
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+
+  for (const dark of [false, true]) {
+    const theme = dark ? "nuit" : "jour";
+    await t.test(`téléphone, mode ${theme} : pas de défilement horizontal, contraste suffisant`, async () => {
+      const page = await openPage(browser, { width: 375, height: 760, mobile: true, dark });
+      await page.goto(base + "index.html");
+      await page.evaluate(() => {
+        localStorage.setItem(
+          "sous-le-sapin:saisie:v1",
+          JSON.stringify({ evt: "Réveillon des cousins", participants: ["Marie", "Paul", "Léa", "Hugo", "Éloïse-Anne de La Fontaine"], k: 1, exclusions: [{ de: "Marie", a: "Paul", both: true }, { de: "Léa", a: "Hugo", both: false }], noReciprocity: false })
+        );
+      });
+      await page.goto(base + "index.html");
+      assert.equal(await page.evaluate(noHorizontalScroll), true, "index : défilement horizontal");
+      assert.deepEqual(await page.evaluate(contrastFailures), [], "index : contraste");
+      await page.screenshot(`mobile-index-${theme}`);
+      await page.evaluate(click, "button[type=submit]");
+      await page.waitFor(() => document.querySelectorAll(".lien").length === 5, "liens");
+      assert.equal(await page.evaluate(noHorizontalScroll), true, "liens : défilement horizontal");
+      assert.deepEqual(await page.evaluate(contrastFailures), [], "liens : contraste");
+      await page.screenshot(`mobile-liens-${theme}`);
+
+      await page.goto(links[2].url);
+      assert.equal(await page.evaluate(noHorizontalScroll), true, "tirage : défilement horizontal");
+      assert.deepEqual(await page.evaluate(contrastFailures), [], "tirage : contraste");
+      await page.evaluate(click, ".paquet");
+      await page.waitFor(() => document.querySelector("#destinataires"), "révélation", 4000);
+      await new Promise((r) => setTimeout(r, 700));
+      assert.equal(await page.evaluate(noHorizontalScroll), true, "tirage ouvert : défilement horizontal");
+      assert.deepEqual(await page.evaluate(contrastFailures), [], "tirage ouvert : contraste");
+      await page.screenshot(`mobile-tirage-${theme}`);
+      assert.deepEqual(page.errors, []);
+      await page.close();
+    });
+  }
+
+  await t.test("bureau, mode nuit : captures", async () => {
+    const page = await openPage(browser, { dark: true });
+    await page.goto(base + "index.html");
+    assert.deepEqual(await page.evaluate(contrastFailures), []);
+    await page.screenshot("bureau-index-nuit");
+    await page.goto(links[0].url);
+    await page.evaluate(click, ".paquet");
+    await page.waitFor(() => document.querySelector("#destinataires"), "révélation", 4000);
+    await new Promise((r) => setTimeout(r, 700));
+    await page.screenshot("bureau-tirage-nuit");
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+});

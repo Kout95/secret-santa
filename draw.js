@@ -1,0 +1,549 @@
+/*
+ * Sous le sapin — logique du tirage.
+ * Utilisable dans le navigateur (window.SousLeSapin) et dans Node (require).
+ * Aucune dépendance.
+ */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) {
+    module.exports = api;
+  } else {
+    root.SousLeSapin = api;
+  }
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+
+  const MAX_EVENT_LENGTH = 60;
+  const MAX_NAME_LENGTH = 40;
+
+  /* ------------------------------------------------------------------ */
+  /* Noms                                                                */
+  /* ------------------------------------------------------------------ */
+
+  function cleanName(s) {
+    return String(s == null ? "" : s).normalize("NFC").replace(/\s+/g, " ").trim();
+  }
+
+  /** Clé de comparaison : deux noms qui ne diffèrent que par la casse sont des doublons. */
+  function nameKey(s) {
+    return cleanName(s).toLocaleLowerCase("fr");
+  }
+
+  /** « Paul », « Paul et Léa », « Paul, Léa et Max ». */
+  function joinNames(names) {
+    if (names.length <= 1) return names.join("");
+    return names.slice(0, -1).join(", ") + " et " + names[names.length - 1];
+  }
+
+  function plural(n, one, many) {
+    return n + " " + (n > 1 ? many : one);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Préparation : graphe des destinataires autorisés                    */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * config = { participants: string[], k: number,
+   *            exclusions: [{ de, a, both }], noReciprocity: boolean }
+   * Retourne allowed[i] = tableau booléen des destinataires autorisés pour i.
+   */
+  function buildAllowed(config) {
+    const names = config.participants;
+    const n = names.length;
+    const index = new Map(names.map((name, i) => [nameKey(name), i]));
+    const allowed = [];
+    for (let i = 0; i < n; i++) {
+      allowed.push(names.map((_, j) => j !== i));
+    }
+    for (const ex of config.exclusions || []) {
+      const a = index.get(nameKey(ex.de));
+      const b = index.get(nameKey(ex.a));
+      if (a === undefined || b === undefined) continue;
+      allowed[a][b] = false;
+      if (ex.both) allowed[b][a] = false;
+    }
+    return allowed;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Flot maximal (Edmonds-Karp) — contrôle exact sans non-réciprocité   */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * Source -> offreur i (capacité k), offreur i -> destinataire j autorisé (1),
+   * destinataire j -> puits (k). Retourne { flow, reachableGivers }.
+   */
+  function maxFlow(allowed, k) {
+    const n = allowed.length;
+    const S = 0, T = 2 * n + 1, V = 2 * n + 2;
+    const giver = (i) => 1 + i;
+    const recv = (j) => 1 + n + j;
+    const cap = Array.from({ length: V }, () => new Array(V).fill(0));
+    const adj = Array.from({ length: V }, () => []);
+    const link = (u, v, c) => {
+      if (cap[u][v] === 0 && cap[v][u] === 0) {
+        adj[u].push(v);
+        adj[v].push(u);
+      }
+      cap[u][v] += c;
+    };
+    for (let i = 0; i < n; i++) {
+      link(S, giver(i), k);
+      link(recv(i), T, k);
+      for (let j = 0; j < n; j++) if (allowed[i][j]) link(giver(i), recv(j), 1);
+    }
+
+    let flow = 0;
+    const bfs = () => {
+      const prev = new Array(V).fill(-1);
+      prev[S] = S;
+      const queue = [S];
+      for (let h = 0; h < queue.length; h++) {
+        const u = queue[h];
+        for (const v of adj[u]) {
+          if (prev[v] === -1 && cap[u][v] > 0) {
+            prev[v] = u;
+            queue.push(v);
+          }
+        }
+      }
+      return prev;
+    };
+    for (;;) {
+      const prev = bfs();
+      if (prev[T] === -1) {
+        const reachableGivers = [];
+        for (let i = 0; i < n; i++) if (prev[giver(i)] !== -1) reachableGivers.push(i);
+        return { flow, reachableGivers };
+      }
+      let push = Infinity;
+      for (let v = T; v !== S; v = prev[v]) push = Math.min(push, cap[prev[v]][v]);
+      for (let v = T; v !== S; v = prev[v]) {
+        cap[prev[v]][v] -= push;
+        cap[v][prev[v]] += push;
+      }
+      flow += push;
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Recherche avec retour arrière                                       */
+  /* ------------------------------------------------------------------ */
+
+  function shuffled(arr, rng) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(rng() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  /**
+   * Cherche une affectation : chaque offreur choisit k destinataires.
+   * Choisit toujours l'offreur le plus contraint (le moins de marge), avec
+   * vérification en avant sur les offreurs et les destinataires.
+   * Pour ne pas explorer deux fois le même ensemble, chaque offreur prend
+   * ses destinataires dans l'ordre (aléatoire) de sa propre liste.
+   *
+   * Retourne { status: "found", out } | { status: "exhausted" } | { status: "timeout" }
+   * | { status: "budget" } (opts.maxNodes atteint).
+   */
+  function search(allowed, k, noReciprocity, opts) {
+    const n = allowed.length;
+    const rng = opts.rng || null;
+    const deadline = opts.deadline;
+    const maxNodes = opts.maxNodes || Infinity;
+
+    // Ordre de préférence des destinataires, propre à chaque offreur.
+    const order = [];
+    const rank = [];
+    for (let i = 0; i < n; i++) {
+      const base = [];
+      for (let j = 0; j < n; j++) if (allowed[i][j]) base.push(j);
+      const o = rng ? shuffled(base, rng) : base;
+      order.push(o);
+      const r = new Array(n).fill(-1);
+      o.forEach((j, pos) => (r[j] = pos));
+      rank.push(r);
+    }
+    // Ordre de départage des offreurs à égalité.
+    const giverTie = rng ? shuffled([...Array(n).keys()], rng) : [...Array(n).keys()];
+
+    const chosen = Array.from({ length: n }, () => new Array(n).fill(false));
+    const out = Array.from({ length: n }, () => []);
+    const lastRank = new Array(n).fill(-1);
+    const inCount = new Array(n).fill(0);
+    let nodes = 0;
+    let timedOut = false;
+    let budgetHit = false;
+
+    const canGive = (i, j) =>
+      inCount[j] < k &&
+      !chosen[i][j] &&
+      rank[i][j] > lastRank[i] &&
+      !(noReciprocity && chosen[j][i]);
+
+    function step() {
+      if ((nodes++ & 511) === 0 && Date.now() > deadline) {
+        timedOut = true;
+        return false;
+      }
+      if (nodes > maxNodes) {
+        budgetHit = true;
+        return false;
+      }
+      // Choix de l'offreur le plus contraint + vérification en avant.
+      let best = -1, bestSlack = Infinity;
+      const possibleGivers = new Array(n).fill(0);
+      for (const i of giverTie) {
+        const need = k - out[i].length;
+        if (need === 0) continue;
+        let count = 0;
+        for (const j of order[i]) {
+          if (canGive(i, j)) {
+            count++;
+            possibleGivers[j]++;
+          }
+        }
+        const slack = count - need;
+        if (slack < 0) return false;
+        if (slack < bestSlack) {
+          bestSlack = slack;
+          best = i;
+        }
+      }
+      if (best === -1) return true; // tout le monde a ses k destinataires
+      for (let j = 0; j < n; j++) {
+        if (k - inCount[j] > possibleGivers[j]) return false;
+      }
+
+      const i = best;
+      const saved = lastRank[i];
+      for (const j of order[i]) {
+        if (!canGive(i, j)) continue;
+        chosen[i][j] = true;
+        out[i].push(j);
+        inCount[j]++;
+        lastRank[i] = rank[i][j];
+        if (step()) return true;
+        lastRank[i] = saved;
+        inCount[j]--;
+        out[i].pop();
+        chosen[i][j] = false;
+        if (timedOut || budgetHit) return false;
+      }
+      return false;
+    }
+
+    const ok = step();
+    if (ok) return { status: "found", out: out.map((o) => o.slice()) };
+    return { status: timedOut ? "timeout" : budgetHit ? "budget" : "exhausted" };
+  }
+
+  /**
+   * Recherche avec redémarrages : chaque essai repart d'un ordre mélangé, avec un
+   * budget de nœuds qui double. Un essai malchanceux s'enlise, un nouvel ordre repart
+   * ailleurs. Un essai qui explore tout sans trouver prouve l'impossibilité, quel que
+   * soit l'ordre choisi.
+   */
+  function solve(allowed, k, noReciprocity, opts) {
+    const rng = opts.rng;
+    const deadline = opts.deadline;
+    let budget = 2000;
+    for (;;) {
+      const r = search(allowed, k, noReciprocity, { rng, deadline, maxNodes: budget });
+      if (r.status !== "budget") return r;
+      if (Date.now() > deadline) return { status: "timeout" };
+      budget *= 2;
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Faisabilité                                                         */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * Retourne { ok, status, message } avec status parmi
+   * "ok" | "invalid" | "impossible" | "probably-impossible".
+   */
+  function checkFeasibility(config, opts) {
+    opts = opts || {};
+    const names = config.participants.map(cleanName);
+    const n = names.length;
+    const k = config.k;
+    const tirages = plural(k, "tirage", "tirages");
+
+    const fail = (status, message) => ({ ok: false, status, message });
+
+    if (!Number.isInteger(k) || k < 1) {
+      return fail("invalid", "Le nombre de tirages doit être un nombre entier d'au moins 1.");
+    }
+    if (n < 2) {
+      return fail("invalid", "Ajoute au moins 2 participants.");
+    }
+    if (k > n - 1) {
+      return fail(
+        "impossible",
+        `Avec ${tirages}, il faut au moins ${k + 1} participants (vous êtes ${n}).`
+      );
+    }
+    if (config.noReciprocity && n < 2 * k + 1) {
+      return fail(
+        "impossible",
+        `Sans réciprocité, avec ${tirages}, il faut au moins ${2 * k + 1} participants (vous êtes ${n}).`
+      );
+    }
+
+    const allowed = buildAllowed(config);
+
+    for (let i = 0; i < n; i++) {
+      const outDeg = allowed[i].filter(Boolean).length;
+      if (outDeg < k) {
+        return fail(
+          "impossible",
+          outDeg === 0
+            ? `${names[i]} n'a aucun destinataire possible.`
+            : `Avec ${tirages}, ${names[i]} n'a que ${plural(outDeg, "destinataire possible", "destinataires possibles")}.`
+        );
+      }
+    }
+    for (let j = 0; j < n; j++) {
+      let inDeg = 0;
+      for (let i = 0; i < n; i++) if (allowed[i][j]) inDeg++;
+      if (inDeg < k) {
+        return fail(
+          "impossible",
+          inDeg === 0
+            ? `Personne ne peut tirer ${names[j]}.`
+            : `Avec ${tirages}, ${names[j]} ne peut être tiré·e que par ${plural(inDeg, "personne", "personnes")}.`
+        );
+      }
+    }
+    if (config.noReciprocity) {
+      // Sans réciprocité, ceux à qui i offre et ceux qui offrent à i sont 2k personnes distinctes.
+      for (let i = 0; i < n; i++) {
+        let linked = 0;
+        for (let j = 0; j < n; j++) if (allowed[i][j] || allowed[j][i]) linked++;
+        if (linked < 2 * k) {
+          return fail(
+            "impossible",
+            `Sans réciprocité, ${names[i]} doit être relié·e à ${2 * k} personnes différentes mais n'en a que ${linked} possibles.`
+          );
+        }
+      }
+    }
+
+    const { flow, reachableGivers } = maxFlow(allowed, k);
+    if (flow < n * k) {
+      const who = reachableGivers.map((i) => names[i]);
+      return fail(
+        "impossible",
+        who.length > 0 && who.length < n
+          ? `Trop d'exclusions : impossible de répartir les cadeaux de ${joinNames(who)}.`
+          : `Trop d'exclusions : impossible que chacun offre ${k} cadeau${k > 1 ? "x" : ""} et en reçoive autant.`
+      );
+    }
+
+    if (!config.noReciprocity) return { ok: true, status: "ok", message: "" };
+
+    const timeLimitMs = opts.timeLimitMs != null ? opts.timeLimitMs : 1000;
+    const result = solve(allowed, k, true, {
+      rng: opts.rng || cryptoRandom,
+      deadline: Date.now() + timeLimitMs,
+    });
+    if (result.status === "found") return { ok: true, status: "ok", message: "" };
+    if (result.status === "exhausted") {
+      return fail(
+        "impossible",
+        "Sans réciprocité, aucune répartition ne respecte toutes les exclusions."
+      );
+    }
+    return fail(
+      "probably-impossible",
+      "Sans réciprocité, aucune répartition trouvée à temps : la configuration est probablement impossible."
+    );
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Vérification d'un résultat                                          */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * assignment : { [offreur]: [destinataires] }
+   * Retourne la liste des règles enfreintes (vide si tout va bien).
+   */
+  function validateAssignment(config, assignment) {
+    const errors = [];
+    const names = config.participants.map(cleanName);
+    const k = config.k;
+    const keys = new Set(names.map(nameKey));
+    const allowed = buildAllowed(config);
+    const idx = new Map(names.map((nm, i) => [nameKey(nm), i]));
+    const received = new Map(names.map((nm) => [nameKey(nm), 0]));
+    const gives = new Map();
+
+    const givers = Object.keys(assignment);
+    if (givers.length !== names.length) errors.push("Tout le monde n'a pas de tirage.");
+
+    for (const giver of givers) {
+      const gk = nameKey(giver);
+      if (!keys.has(gk)) {
+        errors.push(`${giver} ne fait pas partie des participants.`);
+        continue;
+      }
+      const list = assignment[giver];
+      if (!Array.isArray(list) || list.length !== k) {
+        errors.push(`${giver} n'a pas exactement ${k} destinataire(s).`);
+        continue;
+      }
+      const seen = new Set();
+      for (const r of list) {
+        const rk = nameKey(r);
+        if (!keys.has(rk)) errors.push(`${r} ne fait pas partie des participants.`);
+        else if (rk === gk) errors.push(`${giver} se tire soi-même.`);
+        else if (seen.has(rk)) errors.push(`${giver} tire deux fois ${r}.`);
+        else if (!allowed[idx.get(gk)][idx.get(rk)]) errors.push(`${giver} tire ${r} malgré une exclusion.`);
+        seen.add(rk);
+        if (received.has(rk)) received.set(rk, received.get(rk) + 1);
+      }
+      gives.set(gk, seen);
+    }
+    for (const nm of names) {
+      if (received.get(nameKey(nm)) !== k) errors.push(`${nm} ne reçoit pas exactement ${k} cadeau(x).`);
+    }
+    if (config.noReciprocity) {
+      for (const [gk, set] of gives) {
+        for (const rk of set) {
+          if (rk > gk && gives.get(rk) && gives.get(rk).has(gk)) {
+            errors.push(`Réciprocité entre ${names[idx.get(gk)]} et ${names[idx.get(rk)]}.`);
+          }
+        }
+      }
+    }
+    return errors;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Tirage                                                              */
+  /* ------------------------------------------------------------------ */
+
+  function cryptoRandom() {
+    const c = typeof globalThis !== "undefined" ? globalThis.crypto : undefined;
+    if (!c || typeof c.getRandomValues !== "function") {
+      throw new Error("Ce navigateur ne fournit pas de générateur aléatoire sûr.");
+    }
+    const buf = new Uint32Array(1);
+    c.getRandomValues(buf);
+    return buf[0] / 4294967296;
+  }
+
+  /**
+   * Lance le tirage. Retourne { [offreur]: [destinataires] }.
+   * Lève une erreur si la configuration est impossible ou si rien n'est trouvé à temps.
+   */
+  function draw(config, opts) {
+    opts = opts || {};
+    const rng = opts.rng || cryptoRandom;
+    const feas = checkFeasibility(config, { timeLimitMs: opts.checkTimeLimitMs });
+    if (!feas.ok) throw new Error(feas.message);
+
+    const names = config.participants.map(cleanName);
+    const allowed = buildAllowed(config);
+    const deadline = Date.now() + (opts.timeLimitMs != null ? opts.timeLimitMs : 5000);
+    const result = solve(allowed, config.k, !!config.noReciprocity, { rng, deadline });
+
+    if (result.status === "found") {
+      const assignment = {};
+      result.out.forEach((list, i) => {
+        // Ordre d'affichage mélangé : il ne trahit pas l'ordre de recherche.
+        assignment[names[i]] = shuffled(list, rng).map((j) => names[j]);
+      });
+      const errors = validateAssignment(config, assignment);
+      if (errors.length) throw new Error("Tirage incohérent : " + errors.join(" "));
+      return assignment;
+    }
+    if (result.status === "exhausted") {
+      throw new Error("Aucune répartition ne respecte toutes les règles.");
+    }
+    throw new Error("Le tirage n'a pas abouti à temps. Réessayez ou assouplissez les exclusions.");
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Liens personnels : base64url d'un JSON UTF-8                        */
+  /* ------------------------------------------------------------------ */
+
+  function bytesToBase64Url(bytes) {
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function base64UrlToBytes(str) {
+    const b64 = str.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64 + "===".slice((b64.length + 3) % 4);
+    const bin = atob(padded);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+
+  /** 128 bits aléatoires, en base64url (22 caractères). */
+  function randomSalt() {
+    const c = typeof globalThis !== "undefined" ? globalThis.crypto : undefined;
+    if (!c || typeof c.getRandomValues !== "function") {
+      throw new Error("Ce navigateur ne fournit pas de générateur aléatoire sûr.");
+    }
+    return bytesToBase64Url(c.getRandomValues(new Uint8Array(16)));
+  }
+
+  /**
+   * { evt, de, a } -> chaîne base64url.
+   * Chaque lien reçoit un sel aléatoire de 128 bits (champ "s") : il ne partage
+   * rien avec les autres liens, et connaître le format ne permet pas de reconstruire
+   * le lien de quelqu'un d'autre, même en essayant tous les destinataires possibles.
+   */
+  function encodeResult(result) {
+    const json = JSON.stringify({ evt: result.evt, de: result.de, a: result.a, s: randomSalt() });
+    return bytesToBase64Url(new TextEncoder().encode(json));
+  }
+
+  /** Chaîne base64url -> { evt, de, a }, ou null si le lien est abîmé. */
+  function decodeResult(str) {
+    try {
+      if (typeof str !== "string") return null;
+      str = str.replace(/^#/, "").trim();
+      if (!str || !/^[A-Za-z0-9_-]+$/.test(str)) return null;
+      const json = new TextDecoder("utf-8", { fatal: true }).decode(base64UrlToBytes(str));
+      const data = JSON.parse(json);
+      if (!data || typeof data !== "object") return null;
+      const { evt, de, a, s } = data;
+      if (s !== undefined && typeof s !== "string") return null;
+      if (typeof evt !== "string" || !cleanName(evt)) return null;
+      if (typeof de !== "string" || !cleanName(de)) return null;
+      if (!Array.isArray(a) || a.length === 0) return null;
+      if (!a.every((x) => typeof x === "string" && cleanName(x))) return null;
+      return { evt, de, a };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  return {
+    MAX_EVENT_LENGTH,
+    MAX_NAME_LENGTH,
+    cleanName,
+    nameKey,
+    joinNames,
+    buildAllowed,
+    maxFlow,
+    search,
+    checkFeasibility,
+    validateAssignment,
+    draw,
+    randomSalt,
+    encodeResult,
+    decodeResult,
+  };
+});

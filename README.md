@@ -1,0 +1,98 @@
+# Sous le sapin
+
+Un petit site statique pour organiser un Père Noël secret à distance. L'organisateur saisit les participants et les règles, lance le tirage, puis envoie à chacun son lien personnel. En ouvrant son lien, chacun découvre qui il doit gâter, et seulement cela.
+
+Rien n'est envoyé à un serveur : le tirage se fait dans le navigateur de l'organisateur, et chaque résultat voyage dans le lien de la personne concernée.
+
+## Utilisation
+
+**L'organisateur** (`index.html`) :
+
+1. donne un nom à l'événement (obligatoire, 60 caractères au plus) ;
+2. ajoute les participants (les noms en double sont refusés, sans tenir compte des majuscules) ;
+3. choisit le nombre de tirages *k* : combien de personnes chacun doit gâter ;
+4. ajoute les exclusions (« Marie ne doit pas tirer Paul »), dans un sens ou dans les deux ;
+5. coche au besoin « Pas de réciprocité » : si Marie offre à Paul, Paul n'offre pas à Marie ;
+6. lance le tirage. La page n'affiche jamais les résultats, seulement la liste des participants avec, pour chacun, « Copier le lien » et « Partager ».
+
+La saisie est gardée dans le navigateur (`localStorage`) pour ne pas tout retaper. Le résultat du tirage ne l'est jamais : si la page est fermée, il faut refaire le tirage et renvoyer tous les liens.
+
+**Chaque participant** (`tirage.html#…`) voit le nom de l'événement, « Tirage de Marie » et un paquet cadeau. Les noms n'apparaissent qu'en ouvrant le paquet : un aperçu de lien ou une ouverture par erreur ne dévoile rien.
+
+## Les règles du tirage
+
+- Chacun offre à exactement *k* personnes et reçoit exactement *k* cadeaux.
+- Personne ne se tire soi-même, ni deux fois la même personne.
+- Les exclusions sont respectées, ainsi que la non-réciprocité si elle est cochée.
+- Le tirage est aléatoire (générateur `crypto.getRandomValues`). Il n'y a pas de cercle du type « chacun offre aux *k* suivants », qui laisserait deviner les tirages des autres.
+
+Avant le tirage, et à chaque modification, la page vérifie que la configuration est possible. Tant qu'elle ne l'est pas, le bouton reste désactivé et une phrase explique pourquoi, par exemple « Avec 3 tirages, Marie n'a que 2 destinataires possibles ».
+
+- **Contrôles simples** : *k* ≤ *n* − 1, assez de destinataires et assez d'offreurs possibles pour chaque personne. Sans réciprocité, il faut aussi au moins 2*k* + 1 participants, et que chacun puisse être relié à 2*k* personnes différentes.
+- **Contrôle exact sans la non-réciprocité** : un calcul de flot maximal. La source est reliée à chaque offreur (capacité *k*), chaque offreur à ses destinataires autorisés (capacité 1), et chaque destinataire au puits (capacité *k*). Le tirage est possible si et seulement si le flot vaut *n* × *k*.
+- **Avec la non-réciprocité** : une recherche avec retour arrière, qui traite d'abord les personnes les plus contraintes, avec redémarrages et une limite d'une seconde. Si la recherche a tout exploré sans solution, la page dit « impossible ». Si elle s'arrête sur la limite de temps, elle dit seulement « probablement impossible ».
+
+Le tirage lui-même est une recherche avec retour arrière dans un ordre mélangé au hasard. Toutes les règles sont revérifiées sur le résultat avant la création des liens.
+
+## Les liens personnels et la limite du secret
+
+Le résultat de chaque personne est placé après le `#` de son lien, encodé en base64url d'un JSON UTF-8 :
+
+```json
+{"evt":"Noël famille Chouette","de":"Marie","a":["Paul","Léa"],"s":"q3V8…"}
+```
+
+La partie après le `#` n'est jamais envoyée au serveur : GitHub Pages ne voit passer que `tirage.html`.
+
+**Ce qui est protégé.** On part du principe que l'organisateur ne triche pas : c'est lui qui distribue les liens. Un participant, lui, ne peut pas retrouver le lien ni le tirage d'un autre à partir du sien :
+
+- chaque lien ne contient que le tirage de son destinataire. Il n'y a ni clé commune, ni numéro, ni graine partagée entre les liens ;
+- chaque lien porte un sel aléatoire de 128 bits (`s`). Même en connaissant le format et en essayant tous les destinataires possibles, on ne peut pas reconstruire le lien exact de quelqu'un d'autre ;
+- remplacer son propre nom par celui d'un autre dans son lien ne fait que réafficher son propre tirage sous un autre nom.
+
+**Ce qui ne l'est pas.** L'encodage empêche de lire un lien d'un coup d'œil, mais ce n'est pas du chiffrement. Quelqu'un qui met la main sur le lien complet d'un autre participant (message transféré, écran partagé, téléphone prêté) peut le décoder et lire son tirage, même sans cliquer sur « Révéler ». Il faut donc envoyer chaque lien à son seul destinataire, en message privé.
+
+## Développement
+
+Le site est fait de HTML, CSS et JavaScript écrits à la main, sans étape de build. La seule bibliothèque est [Alpine.js](https://alpinejs.dev/) 3.14.9, copiée dans `vendor/` et vérifiée par empreinte SHA-256. Node ne sert qu'aux tests et au serveur de développement.
+
+```sh
+make setup         # installe Node 26 avec nvm et vérifie l'environnement
+make dev           # sert le site sur http://127.0.0.1:8000/
+make test          # tous les tests : logique du tirage + pages dans Chrome headless
+make test-unit     # tests de draw.js seulement
+make test-browser  # tests des pages seulement
+make screenshots   # tests navigateur + captures d'écran dans screenshots/
+make site          # rassemble les fichiers publiés dans _site/
+make doctor        # vérifie Node, Chrome et l'intégrité d'Alpine
+make vendor        # retélécharge Alpine et vérifie son empreinte
+```
+
+Sans `make`, depuis la racine du dépôt : `node --test`. Les tests de `draw.js` tournent avec Node 20 ou plus. Les tests des pages demandent Node 22 ou plus (pour son `WebSocket` intégré) et Chrome. Ils sont ignorés si Chrome est introuvable ; la variable `CHROME_PATH` permet de l'indiquer.
+
+Les tests des pages pilotent un vrai Chrome headless. Ils vérifient le parcours complet de l'organisateur, que les résultats n'apparaissent ni sur sa page ni dans `localStorage`, la révélation au clic, les liens abîmés, le mode « moins d'animations », l'absence de défilement horizontal sur téléphone et le contraste des textes dans les deux thèmes.
+
+### Fichiers
+
+| Fichier | Rôle |
+| --- | --- |
+| `index.html` | page de l'organisateur |
+| `tirage.html` | page d'un participant |
+| `draw.js` | logique du tirage : faisabilité, tirage, vérification, encodage des liens. Utilisé par les deux pages et par les tests |
+| `app.js` | composants Alpine des deux pages |
+| `decor.js` | guirlande, branches et symboles SVG dessinés en code, thème jour / nuit |
+| `styles.css` | styles communs, thème « nuit de Noël », neige en CSS |
+| `vendor/` | Alpine.js |
+| `scripts/serve.js` | serveur statique de développement, aussi utilisé par les tests |
+| `test/` | tests `node --test` |
+
+## Publication sur GitHub Pages
+
+Le workflow [`.github/workflows/pages.yml`](.github/workflows/pages.yml) s'occupe de tout :
+
+- à chaque pull request : `make doctor` puis `make test` (tests du tirage et des pages dans Chrome headless) ;
+- à chaque push sur `main` : les mêmes tests, puis `make site`, qui copie seulement les fichiers du site dans `_site/` (sans tests ni outils), et déploiement statique sur GitHub Pages. Si un test échoue, rien n'est déployé.
+
+Côté dépôt, la source de Pages doit être réglée sur *GitHub Actions* : *Settings* → *Pages* → *Build and deployment* → *Source : GitHub Actions*. Les actions utilisées sont épinglées par empreinte de commit.
+
+Seules les polices (Playfair Display et Source Sans 3) sont chargées depuis Google Fonts. Tout le reste, décorations comprises, est servi par le dépôt.
