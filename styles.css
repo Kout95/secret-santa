@@ -1342,10 +1342,51 @@ textarea.champ {
 .resultats:focus {
   outline: none; /* zones focalisées par script pour les lecteurs d'écran */
 }
+/*
+ * Posé dès le clic : l'intro et les points d'attente montent pendant que le paquet s'ouvre ;
+ * les noms et la suite gardent leur place, invisibles, jusqu'à la révélation (.visible).
+ */
 .destinataires {
   margin: 8px auto 0;
   max-width: 30em;
+}
+.destinataires .intro {
+  animation: monte 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.1) 0.3s both;
+}
+.destinataires:not(.visible) > :not(.intro),
+.destinataires:not(.visible) .zone-noms > :not(.suspense) {
+  visibility: hidden;
+}
+.destinataires:not(.visible) .zone-noms {
+  visibility: visible;
+}
+.destinataires.visible > :not(.intro) {
   animation: monte 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.1) both;
+}
+.zone-noms {
+  position: relative;
+}
+.suspense {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  animation: monte 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.1) 0.3s both;
+}
+.suspense i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--or);
+  animation: pulse 0.9s ease-in-out infinite;
+}
+.suspense i:nth-child(2) { animation-delay: 0.15s; }
+.suspense i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes pulse {
+  0%, 100% { opacity: 0.25; transform: scale(0.7); }
+  50% { opacity: 1; transform: scale(1); }
 }
 .destinataires .intro {
   margin: 0 0 10px;
@@ -1372,29 +1413,6 @@ textarea.champ {
   font-size: clamp(1.5rem, 6vw, 2rem);
   color: var(--titre);
   overflow-wrap: anywhere;
-}
-.son {
-  margin: 4px 0 0;
-}
-.bouton-son {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--texte-doux);
-  font: inherit;
-  font-size: 0.9rem;
-  cursor: pointer;
-}
-.bouton-son:hover {
-  color: var(--texte);
-}
-.bouton-son svg {
-  width: 18px;
-  height: 18px;
 }
 
 .noms-caches {
@@ -1528,7 +1546,7 @@ textarea.champ {
   }
   .ampoule,
   .lien,
-  .destinataires,
+  .destinataires *,
   .paquet .boite,
   .paquet.ouvert .boite,
   .paquet.ouvert .etincelle {

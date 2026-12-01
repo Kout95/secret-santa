@@ -255,7 +255,7 @@
       </section>
 
       <!-- Liens à envoyer -->
-      <section class="carte resultats" id="resultats" x-show="links" x-cloak aria-labelledby="t-res" tabindex="-1">
+      <section class="carte resultats" id="resultats" x-show="links" x-transition.opacity.duration.500ms x-cloak aria-labelledby="t-res" tabindex="-1">
         <h2 id="t-res">
           <svg aria-hidden="true" x-show="!stale"><use href="#cadeau"/></svg>
           <span x-text="stale ? 'La saisie a changé' : (mode === 'recuperation' ? linksEvt : 'Le tirage est fait !')"></span>

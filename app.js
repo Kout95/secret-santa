@@ -6,10 +6,8 @@ document.addEventListener("alpine:init", () => {
   "use strict";
   const S = window.SousLeSapin;
   const STORAGE_KEY = "sous-le-sapin:saisie:v1";
-  const SON_KEY = "sous-le-sapin:son:v1";
   // La cloche part quand le Père Noël sort du paquet (animation « sortie » : 0,6 s d'attente).
-  const DELAI_CLOCHE = 600;
-  const MAX_K = S.MAX_K;
+  const DELAI_CLOCHE = 600;  const MAX_K = S.MAX_K;
 
   /* ---------------- Stockage de la saisie (jamais du résultat) ---------------- */
 
@@ -95,6 +93,48 @@ document.addEventListener("alpine:init", () => {
     url.search = "";
     url.hash = "orga=" + backup;
     return url.href;
+  }
+
+  /**
+   * Fait défiler la page jusqu'à `el`, plus doucement que le « smooth » du navigateur
+   * (accélération puis freinage, sur une durée qui grandit avec la distance).
+   * Par défaut, `el` arrive en haut de l'écran ; avec `{ proche: true }`, la page ne bouge que
+   * si `el` dépasse de l'écran, et juste assez pour le montrer en entier.
+   * S'arrête dès que la personne fait défiler elle-même.
+   */
+  function defilerVers(el, { proche = false } = {}) {
+    const marge = parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
+    const max = document.documentElement.scrollHeight - window.innerHeight;
+    const depart = window.scrollY;
+    const rect = el.getBoundingClientRect();
+    let haut = rect.top - marge;
+    if (proche) {
+      const bas = rect.bottom + 16 - window.innerHeight;
+      if (haut >= 0 && bas <= 0) return;
+      if (haut >= 0) haut = Math.min(haut, bas); // en dessous : remonter le bas, sans perdre le haut
+    }
+    const cible = Math.min(max, Math.max(0, depart + haut));
+    const distance = cible - depart;
+    if (Math.abs(distance) < 2) return;
+    const duree = Math.min(1400, 600 + Math.abs(distance) * 0.4);
+    const adoucir = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+    const evenements = ["wheel", "touchstart", "keydown", "mousedown"];
+    let arrete = false;
+    const arreter = () => {
+      arrete = true;
+      evenements.forEach((e) => window.removeEventListener(e, arreter));
+    };
+    evenements.forEach((e) => window.addEventListener(e, arreter, { passive: true }));
+    let debut = null;
+    const pas = (now) => {
+      if (arrete) return;
+      if (debut === null) debut = now;
+      const t = Math.min(1, (now - debut) / duree);
+      window.scrollTo(0, depart + distance * adoucir(t));
+      if (t < 1) requestAnimationFrame(pas);
+      else arreter();
+    };
+    requestAnimationFrame(pas);
   }
 
   function downloadText(filename, text) {
@@ -377,7 +417,8 @@ document.addEventListener("alpine:init", () => {
             const el = document.getElementById("resultats");
             if (el) {
               const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-              el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+              if (reduce) el.scrollIntoView({ block: "start" });
+              else defilerVers(el);
               el.focus({ preventScroll: true });
             }
           });
@@ -561,16 +602,10 @@ document.addEventListener("alpine:init", () => {
     ouvert: false,
     revele: false,
     cache: false, // tirage masqué pour montrer la page ; survit à « Refermer », pas à un autre lien
-    son: true, // sons de l'ouverture ; le choix « coupé » est retenu dans le navigateur
     _timer: null,
     _timerCloche: null,
 
     init() {
-      try {
-        this.son = localStorage.getItem(SON_KEY) !== "coupe";
-      } catch (e) {
-        /* stockage bloqué : son activé */
-      }
       this.lire();
       window.addEventListener("hashchange", () => this.lire());
     },
@@ -593,7 +628,7 @@ document.addEventListener("alpine:init", () => {
 
     /** Joue un son depuis le début ; un refus du navigateur n'est pas une erreur. */
     jouer(audio) {
-      if (!this.son || !audio) return;
+      if (!audio) return;
       try {
         audio.currentTime = 0;
         const p = audio.play();
@@ -608,17 +643,6 @@ document.addEventListener("alpine:init", () => {
       for (const a of [this.$refs.sonPapier, this.$refs.sonCloche]) if (a) a.pause();
     },
 
-    basculerSon() {
-      this.son = !this.son;
-      if (!this.son) this.couperSon();
-      try {
-        if (this.son) localStorage.removeItem(SON_KEY);
-        else localStorage.setItem(SON_KEY, "coupe");
-      } catch (e) {
-        /* stockage bloqué : le choix vaut pour la visite */
-      }
-    },
-
     ouvrir() {
       if (this.ouvert) return;
       this.ouvert = true;
@@ -629,7 +653,9 @@ document.addEventListener("alpine:init", () => {
         this.revele = true;
         this.$nextTick(() => {
           const el = document.getElementById("destinataires");
-          if (el) el.focus({ preventScroll: reduce });
+          if (!el) return;
+          el.focus({ preventScroll: true });
+          if (!reduce) defilerVers(el, { proche: true });
         });
       }, reduce ? 0 : 1250);
     },

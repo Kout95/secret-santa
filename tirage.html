@@ -123,34 +123,30 @@
             <span class="paquet-indice" x-show="!ouvert">Ouvre ton paquet quand personne ne regarde.</span>
           </button>
 
-          <!-- Sons de l'ouverture (voir sons/README.md), coupables pour rester discret. -->
+          <!-- Sons de l'ouverture (voir sons/README.md). -->
           <audio x-ref="sonPapier" src="sons/ouverture-papier.mp3" preload="auto"></audio>
           <audio x-ref="sonCloche" src="sons/pere-noel-cloche.mp3" preload="auto"></audio>
-          <p class="son">
-            <button type="button" class="bouton-son" @click="basculerSon()" :aria-pressed="son ? 'true' : 'false'">
-              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/>
-                <path x-show="son" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                <path x-show="!son" d="M16 9l6 6M22 9l-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-              </svg>
-              <span x-text="son ? 'Son activé' : 'Son coupé'"></span>
-            </button>
-          </p>
 
-          <template x-if="revele">
-            <div id="destinataires" class="destinataires" tabindex="-1" aria-live="polite">
+          <!-- Posé dès le clic : « Cette année, tu gâtes » et des points d'attente s'affichent pendant que le
+               paquet s'ouvre ; les noms et la suite, déjà à leur place mais invisibles, apparaissent à la
+               révélation. Rien ne saute. -->
+          <template x-if="ouvert">
+            <div id="destinataires" class="destinataires" :class="{ visible: revele }" tabindex="-1" aria-live="polite">
               <p class="intro">Cette année, tu gâtes</p>
-              <!-- Caché, le tirage sort de la page : rien à lire, même en fouillant. -->
-              <template x-if="!cache">
-                <ul class="noms">
-                  <template x-for="nom in data.a" :key="nom">
-                    <li x-text="nom"></li>
-                  </template>
-                </ul>
-              </template>
-              <template x-if="cache">
-                <p class="noms-caches">Tirage caché</p>
-              </template>
+              <div class="zone-noms">
+                <span class="suspense" aria-hidden="true" x-show="!revele"><i></i><i></i><i></i></span>
+                <!-- Caché, le tirage sort de la page : rien à lire, même en fouillant. -->
+                <template x-if="!cache">
+                  <ul class="noms">
+                    <template x-for="nom in data.a" :key="nom">
+                      <li x-text="nom"></li>
+                    </template>
+                  </ul>
+                </template>
+                <template x-if="cache">
+                  <p class="noms-caches">Tirage caché</p>
+                </template>
+              </div>
               <p class="chut">Chut ! Garde le secret jusqu'au jour J.</p>
               <p class="attention" x-text="cache
                 ? 'Ton tirage est caché : tu peux montrer la page.'

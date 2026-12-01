@@ -1,7 +1,7 @@
 # Sons
 
-Joués à l'ouverture du paquet, sur la page d'un participant (`tirage.html`). Le bouton « Son activé / Son
-coupé » sous le paquet les coupe, et ce choix est retenu dans le navigateur.
+Joués à l'ouverture du paquet, sur la page d'un participant (`tirage.html`). La page n'a pas de bouton pour
+les couper : le volume du téléphone ou de l'ordinateur s'en charge.
 
 Les deux fichiers viennent de Pixabay, sous la [licence Pixabay](https://pixabay.com/service/license-summary/) :
 utilisation libre, sans obligation de citer l'auteur. Chaque fichier porte le nom du moment où il joue.

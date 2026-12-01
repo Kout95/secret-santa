@@ -423,7 +423,11 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     await page.screenshot("tirage-ferme");
 
     await page.evaluate(click, ".paquet");
-    await page.waitFor(() => document.querySelectorAll("#destinataires .noms li").length > 0, "révélation", 4000);
+    // Place réservée dès le clic, avec des points d'attente : les noms ne sont visibles qu'à la révélation.
+    const vis = (sel) => getComputedStyle(document.querySelector(sel)).visibility;
+    assert.equal(await page.evaluate(vis, "#destinataires .noms"), "hidden", "noms visibles avant la révélation");
+    assert.equal(await page.evaluate(vis, "#destinataires .suspense"), "visible", "points d'attente");
+    await page.waitFor(() => document.querySelector("#destinataires.visible .noms li"), "révélation", 4000);
     const names = await page.evaluate(() => [...document.querySelectorAll("#destinataires .noms li")].map((li) => li.textContent));
     assert.deepEqual(names, data.a);
     await new Promise((r) => setTimeout(r, 700));
@@ -463,7 +467,7 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
       };
       assert.equal(await page.evaluate(visible), false, `${cas} : visible avant l'ouverture`);
       await page.evaluate(click, ".paquet");
-      await page.waitFor(() => document.querySelectorAll("#destinataires .noms li").length === 2, "révélation", 4000);
+      await page.waitFor(() => document.querySelectorAll("#destinataires.visible .noms li").length === 2, "révélation", 4000);
       await new Promise((r) => setTimeout(r, 700));
       assert.equal(await page.evaluate(visible), true, `${cas} : sorti du paquet`);
       // Ne recouvre ni ce qui est au-dessus (« Tirage de … », le mot), ni les noms, ni le bouton « Refermer », et ne prend aucun clic.
@@ -485,7 +489,7 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     await page.close();
   });
 
-  await t.test("participant : sons de l'ouverture, coupables et retenus", async () => {
+  await t.test("participant : sons de l'ouverture", async () => {
     const page = await openPage(browser);
     const url = base + "tirage.html#" + D.encodeResult({ evt: "Noël", de: "Paul", a: ["Zoé"], t: "nuit" });
     // play() est remplacé par un relevé : on vérifie ce qui serait joué, sans haut-parleur.
@@ -500,24 +504,11 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     const sons = () => window.__sons;
     await page.goto(url);
     await page.evaluate(espion);
-    assert.equal(await page.evaluate(() => document.querySelector(".bouton-son").getAttribute("aria-pressed")), "true", "son activé par défaut");
     await page.evaluate(click, ".paquet");
     await page.waitFor(() => window.__sons.length === 2, "papier puis cloche", 3000);
     assert.deepEqual(await page.evaluate(sons), ["sons/ouverture-papier.mp3", "sons/pere-noel-cloche.mp3"]);
     assert.ok(await page.evaluate(() => [...document.querySelectorAll("audio")].every((a) => !a.loop)), "aucun son ne boucle");
     await page.waitFor(() => [...document.querySelectorAll("audio")].every((a) => a.readyState >= 1 && a.duration > 0), "fichiers audio lisibles");
-
-    // Son coupé : rien ne joue, et le choix survit au rechargement.
-    await page.waitFor(() => document.querySelector("#destinataires"), "révélation", 4000);
-    await page.evaluate(clickText, "Refermer le paquet");
-    await page.evaluate(click, ".bouton-son");
-    await page.goto(url);
-    await page.evaluate(espion);
-    assert.equal(await page.evaluate(() => document.querySelector(".bouton-son").textContent.trim()), "Son coupé");
-    await page.evaluate(click, ".paquet");
-    await page.waitFor(() => document.querySelector("#destinataires"), "révélation", 4000);
-    assert.deepEqual(await page.evaluate(sons), [], "aucun son quand il est coupé");
-    await page.evaluate(click, ".bouton-son"); // on remet le son pour les tests suivants
     assert.deepEqual(page.errors, []);
     await page.close();
   });
@@ -670,7 +661,7 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     await page.goto(links[1].url);
     assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".neige")).display), "none");
     await page.evaluate(click, ".paquet");
-    await page.waitFor(() => document.querySelector("#destinataires"), "révélation immédiate", 300);
+    await page.waitFor(() => document.querySelector("#destinataires.visible"), "révélation immédiate", 300);
     assert.deepEqual(page.errors, []);
     await page.close();
   });
@@ -709,7 +700,7 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
       assert.equal(await page.evaluate(noHorizontalScroll), true, "tirage : défilement horizontal");
       assert.deepEqual(await page.evaluate(contrastFailures), [], "tirage : contraste");
       await page.evaluate(click, ".paquet");
-      await page.waitFor(() => document.querySelector("#destinataires"), "révélation", 4000);
+      await page.waitFor(() => document.querySelector("#destinataires.visible"), "révélation", 4000);
       await new Promise((r) => setTimeout(r, 700));
       assert.equal(await page.evaluate(noHorizontalScroll), true, "tirage ouvert : défilement horizontal");
       assert.deepEqual(await page.evaluate(contrastFailures), [], "tirage ouvert : contraste");
@@ -767,7 +758,7 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     await page.screenshot("bureau-index-nuit");
     await page.goto(links[0].url);
     await page.evaluate(click, ".paquet");
-    await page.waitFor(() => document.querySelector("#destinataires"), "révélation", 4000);
+    await page.waitFor(() => document.querySelector("#destinataires.visible"), "révélation", 4000);
     await new Promise((r) => setTimeout(r, 700));
     await page.screenshot("bureau-tirage-nuit");
     assert.deepEqual(page.errors, []);
