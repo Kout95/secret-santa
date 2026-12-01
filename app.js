@@ -557,6 +557,7 @@ document.addEventListener("alpine:init", () => {
     vide: false,
     ouvert: false,
     revele: false,
+    cache: false, // tirage masqué pour montrer la page ; survit à « Refermer », pas à un autre lien
     _timer: null,
 
     init() {
@@ -571,6 +572,7 @@ document.addEventListener("alpine:init", () => {
       this.data = this.vide ? null : S.decodeResult(hash);
       this.ouvert = false;
       this.revele = false;
+      this.cache = false;
       document.title = this.data ? `${this.data.evt} — Sous le sapin` : "Sous le sapin";
       // L'ambiance choisie par l'organisateur s'applique à l'ouverture du lien.
       if (this.data && this.data.t && window.SousLeSapinTheme) {

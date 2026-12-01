@@ -1200,8 +1200,11 @@ textarea.champ {
   border-radius: 24px;
   -webkit-tap-highlight-color: transparent;
 }
+.paquet {
+  --taille-paquet: clamp(220px, 66vw, 300px);
+}
 .paquet svg {
-  width: clamp(190px, 58vw, 250px);
+  width: var(--taille-paquet);
   height: auto;
   overflow: visible;
 }
@@ -1265,6 +1268,59 @@ textarea.champ {
 .paquet.ouvert .etincelle:nth-of-type(4) { animation-delay: 0.75s; }
 .paquet.ouvert .etincelle:nth-of-type(5) { animation-delay: 0.95s; }
 
+/* Étoiles au-dessus du paquet fermé ; elles laissent la place au Père Noël à l'ouverture. */
+.attente path {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: scintille 2.4s ease-in-out infinite;
+}
+.attente path:nth-of-type(2) { animation-delay: -0.8s; }
+.attente path:nth-of-type(3) { animation-delay: -1.6s; }
+.attente path:nth-of-type(4) { animation-delay: -0.4s; }
+.attente path:nth-of-type(5) { animation-delay: -1.2s; }
+.attente {
+  transition: opacity 0.3s ease;
+}
+.paquet.ouvert .attente {
+  opacity: 0;
+}
+@keyframes scintille {
+  0%, 100% { opacity: 0.35; transform: scale(0.7); }
+  50% { opacity: 1; transform: scale(1.1) rotate(20deg); }
+}
+
+/*
+ * Le Père Noël sort du paquet. Le cadre couvre le dessin jusqu'au bord de la boîte
+ * (y = 94 dans un dessin de -40 à 200, soit 134/240 de sa hauteur, elle-même 1,2 × sa largeur) :
+ * il y est caché, puis monte au-dessus. Hors du flux et sans clic : rien ne bouge ni ne se cache autour.
+ */
+.surprise {
+  position: absolute;
+  top: 8px; /* marge haute du bouton, comme le dessin */
+  left: 50%;
+  width: var(--taille-paquet);
+  height: calc(var(--taille-paquet) * 0.67);
+  transform: translateX(-50%);
+  overflow: hidden;
+  pointer-events: none;
+}
+.surprise img {
+  --sortie: 2%; /* part de l'image qui reste dans la boîte (coupée au-dessus du « HOHOHO » d'origine) */
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: 54%; /* sa hauteur tient alors dans le cadre */
+  height: auto;
+  transform: translate(-50%, 100%);
+}
+.paquet.ouvert .surprise img {
+  animation: sortie 0.8s cubic-bezier(0.3, 1.5, 0.5, 1) 0.6s both;
+}
+@keyframes sortie {
+  from { transform: translate(-50%, 100%); }
+  to { transform: translate(-50%, var(--sortie)); }
+}
+
 @keyframes secousse {
   0%, 100% { transform: rotate(0); }
   20% { transform: rotate(-4deg); }
@@ -1317,9 +1373,32 @@ textarea.champ {
   color: var(--titre);
   overflow-wrap: anywhere;
 }
+.noms-caches {
+  display: inline-block;
+  margin: 0;
+  padding: 10px 22px;
+  border-radius: 999px;
+  border: 1.5px dashed var(--bord);
+  font-family: var(--police-titre);
+  font-style: italic;
+  font-size: clamp(1.2rem, 5vw, 1.5rem);
+  color: var(--texte-doux);
+}
 .destinataires .chut {
   margin: 18px 0 0;
   color: var(--texte-doux);
+}
+.destinataires .attention {
+  margin: 6px 0 0;
+  font-size: 0.95rem;
+  color: var(--texte-doux);
+}
+.actions-tirage {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 16px;
 }
 @keyframes monte {
   from { opacity: 0; transform: translateY(14px) scale(0.97); }
@@ -1434,6 +1513,13 @@ textarea.champ {
   .couvercle,
   .lueur {
     transition: none !important;
+  }
+  .attente path {
+    animation: none;
+  }
+  .paquet.ouvert .surprise img {
+    animation: none;
+    transform: translate(-50%, var(--sortie));
   }
   *,
   *::before,

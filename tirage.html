@@ -68,7 +68,8 @@
           <button type="button" class="paquet" :class="{ ouvert: ouvert }" @click="ouvrir()"
                   :aria-disabled="ouvert ? 'true' : 'false'"
                   :aria-label="ouvert ? 'Paquet ouvert' : 'Révéler mon tirage'">
-            <svg viewBox="0 0 200 200" aria-hidden="true" focusable="false">
+            <!-- 40 unités au-dessus du paquet : la place du Père Noël, et des étoiles tant qu'il est fermé. -->
+            <svg viewBox="0 -40 200 240" aria-hidden="true" focusable="false">
               <defs>
                 <radialGradient id="lueur-or" cx="50%" cy="50%" r="50%">
                   <stop offset="0" stop-color="#ffe7a8" stop-opacity=".95"/>
@@ -77,6 +78,14 @@
                 </radialGradient>
               </defs>
               <circle class="lueur" cx="100" cy="88" r="82" fill="url(#lueur-or)"/>
+
+              <g class="attente" fill="var(--or)">
+                <path d="M68 -26l1.5 4.5 4.5 1.5-4.5 1.5-1.5 4.5-1.5-4.5-4.5-1.5 4.5-1.5z"/>
+                <path d="M100 -38l2.4 7.6 7.6 2.4-7.6 2.4-2.4 7.6-2.4-7.6-7.6-2.4 7.6-2.4z"/>
+                <path d="M134 -20l1.5 4.5 4.5 1.5-4.5 1.5-1.5 4.5-1.5-4.5-4.5-1.5 4.5-1.5z"/>
+                <path d="M84 4l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/>
+                <path d="M118 0l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/>
+              </g>
 
               <g class="boite">
                 <ellipse cx="100" cy="190" rx="70" ry="6" fill="#000" opacity=".12"/>
@@ -108,6 +117,8 @@
                 <path class="etincelle" d="M182 80l2.4 7.6L192 90l-7.6 2.4L182 100l-2.4-7.6L172 90l7.6-2.4z"/>
               </g>
             </svg>
+            <!-- Le Père Noël sort du paquet, sans rien cacher ni retarder. -->
+            <span class="surprise" aria-hidden="true"><img src="pere-noel.webp" alt=""></span>
             <span class="paquet-libelle" x-show="!ouvert">Révéler</span>
             <span class="paquet-indice" x-show="!ouvert">Ouvre ton paquet quand personne ne regarde.</span>
           </button>
@@ -115,13 +126,27 @@
           <template x-if="revele">
             <div id="destinataires" class="destinataires" tabindex="-1" aria-live="polite">
               <p class="intro">Cette année, tu gâtes</p>
-              <ul class="noms">
-                <template x-for="nom in data.a" :key="nom">
-                  <li x-text="nom"></li>
-                </template>
-              </ul>
+              <!-- Caché, le tirage sort de la page : rien à lire, même en fouillant. -->
+              <template x-if="!cache">
+                <ul class="noms">
+                  <template x-for="nom in data.a" :key="nom">
+                    <li x-text="nom"></li>
+                  </template>
+                </ul>
+              </template>
+              <template x-if="cache">
+                <p class="noms-caches">Tirage caché</p>
+              </template>
               <p class="chut">Chut ! Garde le secret jusqu'au jour J.</p>
-              <p><button type="button" class="bouton bouton-secondaire bouton-petit" @click="refermer()">Refermer le paquet</button></p>
+              <p class="attention" x-text="cache
+                ? 'Ton tirage est caché : tu peux montrer la page.'
+                : 'Attention : avant de montrer cette page à quelqu\'un, cache ton tirage.'"></p>
+              <div class="actions-tirage">
+                <button type="button" class="bouton bouton-secondaire bouton-petit" @click="cache = !cache"
+                        :aria-pressed="cache ? 'true' : 'false'"
+                        x-text="cache ? 'Afficher mon tirage' : 'Cacher mon tirage'"></button>
+                <button type="button" class="bouton bouton-secondaire bouton-petit" @click="refermer()">Refermer le paquet</button>
+              </div>
             </div>
           </template>
         </div>

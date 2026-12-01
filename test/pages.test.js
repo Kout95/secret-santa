@@ -52,9 +52,15 @@ async function launchChrome() {
     ...(process.env.CI ? ["--no-sandbox"] : []),
     "about:blank",
   ]);
-  const kill = () => {
-    proc.kill();
-    fs.rmSync(profile, { recursive: true, force: true });
+  // Chrome écrit encore dans son profil (cache des images) en se fermant :
+  // on attend sa sortie avant de supprimer le dossier.
+  const kill = async () => {
+    if (proc.exitCode === null && proc.signalCode === null) {
+      const exited = new Promise((resolve) => proc.once("exit", resolve));
+      proc.kill();
+      await Promise.race([exited, new Promise((r) => setTimeout(r, 5000))]);
+    }
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   };
   let ws;
   try {
@@ -80,7 +86,7 @@ async function launchChrome() {
       ws.onerror = () => reject(new Error("Connexion à Chrome impossible"));
     });
   } catch (e) {
-    kill();
+    await kill();
     throw e;
   }
   let id = 0;
@@ -104,7 +110,7 @@ async function launchChrome() {
     });
   const close = () => {
     try { ws.close(); } catch (e) { /* déjà fermé */ }
-    kill();
+    return kill();
   };
   return { send, listeners, close };
 }
@@ -422,6 +428,59 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     assert.deepEqual(names, data.a);
     await new Promise((r) => setTimeout(r, 700));
     await page.screenshot("tirage-ouvert");
+    assert.match(await page.evaluate(() => document.querySelector(".attention").textContent), /avant de montrer cette page/);
+
+    // Tirage caché pour montrer la page : les noms quittent la page, le Père Noël reste.
+    const namesInPage = (list) => list.filter((n) => document.body.innerHTML.includes(`>${n}<`));
+    await page.evaluate(clickText, "Cacher mon tirage");
+    await page.waitFor(() => document.querySelector(".noms-caches"), "tirage caché");
+    assert.deepEqual(await page.evaluate(namesInPage, data.a), [], "noms encore dans la page");
+    assert.equal(await page.evaluate(() => document.querySelector(".paquet.ouvert") !== null), true, "le paquet reste ouvert");
+    assert.match(await page.evaluate(() => document.querySelector(".attention").textContent), /tu peux montrer la page/);
+    await page.screenshot("tirage-cache");
+    // Refermer puis rouvrir (pour rejouer le Père Noël) garde le tirage caché.
+    await page.evaluate(clickText, "Refermer le paquet");
+    await page.evaluate(click, ".paquet");
+    await page.waitFor(() => document.querySelector("#destinataires .noms-caches"), "réouverture, toujours caché", 4000);
+    assert.deepEqual(await page.evaluate(namesInPage, data.a), [], "noms revenus à la réouverture");
+    await page.evaluate(clickText, "Afficher mon tirage");
+    await page.waitFor((n) => document.querySelectorAll("#destinataires .noms li").length === n, "tirage réaffiché", 4000, data.a.length);
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+
+  await t.test("participant : le Père Noël sort du paquet, sans rien gêner", async () => {
+    const page = await openPage(browser);
+    for (const [cas, m] of [["sans mot", undefined], ["avec mot", "Budget 20 €"]]) {
+      await page.goto(base + "tirage.html#" + D.encodeResult({ evt: "Noël", de: "Paul", a: ["Zoé", "Léa"], t: "nuit", m }));
+      await page.waitFor(() => document.querySelector(".surprise img")?.complete, `${cas} : image chargée`);
+      assert.ok(await page.evaluate(() => document.querySelector(".surprise img").naturalWidth > 0), `${cas} : image lisible`);
+      // Caché dans le paquet tant qu'il est fermé.
+      const visible = () => {
+        const img = document.querySelector(".surprise img").getBoundingClientRect();
+        const cadre = document.querySelector(".surprise").getBoundingClientRect();
+        return img.top < cadre.bottom - 1;
+      };
+      assert.equal(await page.evaluate(visible), false, `${cas} : visible avant l'ouverture`);
+      await page.evaluate(click, ".paquet");
+      await page.waitFor(() => document.querySelectorAll("#destinataires .noms li").length === 2, "révélation", 4000);
+      await new Promise((r) => setTimeout(r, 700));
+      assert.equal(await page.evaluate(visible), true, `${cas} : sorti du paquet`);
+      // Ne recouvre ni ce qui est au-dessus (« Tirage de … », le mot), ni les noms, ni le bouton « Refermer », et ne prend aucun clic.
+      const gene = await page.evaluate(() => {
+        const s = document.querySelector(".surprise").getBoundingClientRect();
+        const img = document.querySelector(".surprise img").getBoundingClientRect();
+        const avant = [...document.querySelectorAll(".pour, .mot")].pop().getBoundingClientRect(); // le dernier bloc au-dessus
+        const d = document.querySelector("#destinataires").getBoundingClientRect();
+        return {
+          dessus: img.top < avant.bottom,
+          noms: s.bottom > d.top,
+          clics: getComputedStyle(document.querySelector(".surprise")).pointerEvents,
+        };
+      });
+      assert.deepEqual(gene, { dessus: false, noms: false, clics: "none" }, cas);
+      await page.screenshot(`tirage-pere-noel-${m ? "mot" : "simple"}`);
+    }
     assert.deepEqual(page.errors, []);
     await page.close();
   });
