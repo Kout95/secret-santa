@@ -57,5 +57,9 @@ jobs:
         with:
           path: _site
 
+      # L'API de GitHub met parfois quelques secondes à lister l'artefact qu'on vient d'envoyer :
+      # sans cette pause, deploy-pages ne le trouve pas (« No artifacts named "github-pages" »).
+      - run: sleep 10
+
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
