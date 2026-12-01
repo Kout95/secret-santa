@@ -79,19 +79,24 @@ document.addEventListener("alpine:init", () => {
     }
   }
 
-  /** Lien personnel d'un participant, à partir de la partie après le #. */
+  /*
+   * Les codes vont dans un paramètre d'URL, pas après un # : certaines messageries
+   * (Messenger) coupent les liens au #.
+   */
+
+  /** Lien personnel d'un participant : tirage.html?c=<code>. */
   function linkUrl(code) {
     const url = new URL("tirage.html", window.location.href);
-    url.search = "";
-    url.hash = code;
+    url.search = "?c=" + code;
+    url.hash = "";
     return url.href;
   }
 
-  /** Lien organisateur : la page d'accueil, avec la sauvegarde après le #. */
+  /** Lien organisateur : la page d'accueil, avec la sauvegarde dans ?orga=. */
   function orgaUrl(backup) {
     const url = new URL("index.html", window.location.href);
-    url.search = "";
-    url.hash = "orga=" + backup;
+    url.search = "?orga=" + backup;
+    url.hash = "";
     return url.href;
   }
 
@@ -187,6 +192,7 @@ document.addEventListener("alpine:init", () => {
     drawing: false,
     drawError: "",
     links: null, // en mémoire seulement : [{ name, code, url, copied, shared }]
+    seed: null, // germe des sels des liens, en mémoire seulement : il ne sert qu'à la sauvegarde
     linksEvt: "", // nom de l'événement des liens affichés (tirage ou sauvegarde)
     linksMsg: "", // et le mot de l'organisateur qu'ils portent
     drawnKey: "",
@@ -206,7 +212,6 @@ document.addEventListener("alpine:init", () => {
       if (saved) Object.assign(this, saved);
 
       this.lireLienOrga();
-      window.addEventListener("hashchange", () => this.lireLienOrga());
 
       // Les liens ne survivent pas au rechargement : on prévient tant qu'aucune
       // sauvegarde n'a été gardée.
@@ -396,7 +401,7 @@ document.addEventListener("alpine:init", () => {
       this.drawing = true;
       this.drawError = "";
       // Laisse le navigateur afficher « Tirage en cours… » avant le calcul.
-      setTimeout(() => {
+      setTimeout(async () => {
         try {
           const cfg = this.drawConfig();
           const evt = this.cleanEvt;
@@ -404,10 +409,13 @@ document.addEventListener("alpine:init", () => {
           const m = this.cleanMsg;
           const assignment = S.draw(cfg);
           // Le résultat ne sert qu'à fabriquer les liens : il n'est ni affiché ni stocké.
-          this.links = cfg.participants.map((name) => {
-            const code = S.encodeResult({ evt, de: name, a: assignment[name], t, m });
-            return { name, code, url: linkUrl(code), copied: false, shared: false };
-          });
+          // Le germe, dont sont dérivés les sels des liens, ne sert qu'à la sauvegarde.
+          const { seed, codes } = await S.encodeDraw(
+            { evt, t, m },
+            cfg.participants.map((name) => ({ de: name, a: assignment[name] }))
+          );
+          this.seed = seed;
+          this.links = codes.map(({ name, code }) => ({ name, code, url: linkUrl(code), copied: false, shared: false }));
           this.linksEvt = evt;
           this.linksMsg = m;
           this.drawnKey = this.currentKey;
@@ -439,7 +447,7 @@ document.addEventListener("alpine:init", () => {
     async fabriquerLienOrga() {
       const backup = await S.createBackup(
         this.links.map((l) => l.code),
-        { password: this.backupPassword }
+        { password: this.backupPassword, seed: this.seed }
       );
       return orgaUrl(backup);
     },
@@ -508,12 +516,12 @@ document.addEventListener("alpine:init", () => {
      * (partage d'écran, regard par-dessus l'épaule), puis on la relit.
      */
     lireLienOrga() {
-      const orga = window.location.hash.match(/^#orga=([A-Za-z0-9_-]+)$/);
-      if (!orga) return;
-      history.replaceState(null, "", window.location.pathname + window.location.search);
+      const orga = new URLSearchParams(window.location.search).get("orga");
+      if (orga === null) return;
+      history.replaceState(null, "", window.location.pathname);
       this.mode = "recuperation";
       this.links = null;
-      this.recovery = { state: "", raw: orga[1], password: "", error: "", busy: false };
+      this.recovery = { state: "", raw: orga, password: "", error: "", busy: false };
       this.ouvrirSauvegarde();
     },
 
@@ -525,15 +533,13 @@ document.addEventListener("alpine:init", () => {
         r.state = "invalid";
         return;
       }
-      if (needs && !r.password) {
-        r.state = "password";
-        return;
-      }
       r.busy = true;
       r.state = needs ? "password" : "loading";
+      // Sans mot de passe encore saisi, readBackup vérifie seulement que la sauvegarde est entière.
       const result = await S.readBackup(r.raw, { password: r.password });
       r.busy = false;
       if (result.status === "ok") {
+        this.seed = result.seed;
         this.links = result.codes.map(({ name, code }) => ({ name, code, url: linkUrl(code), copied: false, shared: false }));
         this.linksEvt = result.evt;
         this.linksMsg = result.m;
@@ -545,6 +551,8 @@ document.addEventListener("alpine:init", () => {
         r.error = "Mot de passe incorrect.";
       } else if (result.status === "password") {
         r.state = "password";
+      } else if (result.status === "truncated") {
+        r.state = "truncated";
       } else {
         r.state = "invalid";
       }
@@ -552,6 +560,7 @@ document.addEventListener("alpine:init", () => {
 
     quitterRecuperation() {
       this.mode = "organisation";
+      this.seed = null;
       this.links = null;
       this.linksEvt = "";
       this.linksMsg = "";
@@ -607,15 +616,14 @@ document.addEventListener("alpine:init", () => {
 
     init() {
       this.lire();
-      window.addEventListener("hashchange", () => this.lire());
     },
 
     lire() {
       clearTimeout(this._timer);
       this.couperSon();
-      const hash = window.location.hash.replace(/^#/, "");
-      this.vide = hash === "";
-      this.data = this.vide ? null : S.decodeResult(hash);
+      const code = new URLSearchParams(window.location.search).get("c") || "";
+      this.vide = code === "";
+      this.data = this.vide ? null : S.decodeResult(code);
       this.ouvert = false;
       this.revele = false;
       this.cache = false;

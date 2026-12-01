@@ -10,13 +10,12 @@
   var script = document.currentScript;
   if (script && script.hasAttribute("data-lien")) {
     try {
-      var h = location.hash.slice(1).replace(/-/g, "+").replace(/_/g, "/");
-      if (h && h.length <= 4096) {
-        var bin = atob(h + "===".slice((h.length + 3) % 4));
-        var bytes = Uint8Array.from(bin, function (c) { return c.charCodeAt(0); });
-        var t = JSON.parse(new TextDecoder().decode(bytes)).t;
-        if (t === "jour" || t === "nuit") {
-          root.dataset.theme = t === "jour" ? "light" : "dark";
+      // Lien ?c=<code> : octet 0 = version (1), octet 1 = ambiance (1 = nuit, 2 = jour), voir draw.js.
+      var c = (new URLSearchParams(location.search).get("c") || "").replace(/-/g, "+").replace(/_/g, "/");
+      if (c && c.length <= 4096) {
+        var bin = atob(c.slice(0, 4));
+        if (bin.charCodeAt(0) === 1 && (bin.charCodeAt(1) === 1 || bin.charCodeAt(1) === 2)) {
+          root.dataset.theme = bin.charCodeAt(1) === 2 ? "light" : "dark";
           root.dataset.themeSource = "lien";
           return;
         }

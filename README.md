@@ -20,12 +20,14 @@ La saisie est gardée dans le navigateur (`localStorage`) pour ne pas tout retap
 
 **Sauvegarde de l'organisateur.** Après le tirage, l'organisateur peut garder de quoi renvoyer un lien perdu :
 
-- **le lien organisateur** (`index.html#orga=…`), à mettre en favori. Il rouvre la liste des participants avec les boutons « Copier le lien » et « Partager », qui redonnent exactement les mêmes liens, au caractère près. Les résultats ne sont toujours pas affichés. À l'ouverture, la sauvegarde est retirée de la barre d'adresse ;
+- **le lien organisateur** (`index.html?orga=…`), à mettre en favori. Il rouvre la liste des participants avec les boutons « Copier le lien » et « Partager », qui redonnent exactement les mêmes liens, au caractère près. Les résultats ne sont toujours pas affichés. À l'ouverture, la sauvegarde est retirée de la barre d'adresse ;
 - **un fichier texte** qui contient le lien organisateur et, sans mot de passe, le lien de chaque participant.
 
 Un **mot de passe facultatif** chiffre la sauvegarde (AES-256-GCM, clé dérivée par PBKDF2-SHA-256 avec 600 000 itérations). Le fichier ne contient alors plus aucun lien en clair. Sans mot de passe, la sauvegarde est seulement encodée : elle permet de voir tous les tirages, il faut la garder pour soi. Rien ne relie la sauvegarde aux liens des participants : un participant ne peut ni la deviner ni la reconstruire à partir du sien.
 
-**Chaque participant** (`tirage.html#…`) voit le nom de l'événement, « Tirage de Marie » et un paquet cadeau. Les noms n'apparaissent qu'en ouvrant le paquet : un aperçu de lien ou une ouverture par erreur ne dévoile rien. À l'ouverture, un Père Noël qui danse sort du paquet (`pere-noel.webp`, un WebP animé à fond transparent), sans recouvrir ni retarder les noms. Deux sons accompagnent l'ouverture, un papier déchiré puis des grelots (voir [`sons/README.md`](sons/README.md)). Pour montrer la page à quelqu'un, « Cacher mon tirage » retire les noms de la page en laissant le paquet ouvert ; ils restent cachés si on referme puis rouvre le paquet pour rejouer l'animation.
+La sauvegarde garde le germe du tirage plutôt que le sel de chaque lien, ce qui la raccourcit d'environ moitié : environ 400 caractères pour 10 personnes avec mot de passe. Elle se termine aussi par une empreinte : un lien organisateur coupé en route par une messagerie est signalé comme « incomplet », avant même de demander le mot de passe, au lieu de passer pour un mauvais mot de passe.
+
+**Chaque participant** (`tirage.html?c=…`) voit le nom de l'événement, « Tirage de Marie » et un paquet cadeau. Les noms n'apparaissent qu'en ouvrant le paquet : un aperçu de lien ou une ouverture par erreur ne dévoile rien. À l'ouverture, un Père Noël qui danse sort du paquet (`pere-noel.webp`, un WebP animé à fond transparent), sans recouvrir ni retarder les noms. Deux sons accompagnent l'ouverture, un papier déchiré puis des grelots (voir [`sons/README.md`](sons/README.md)). Pour montrer la page à quelqu'un, « Cacher mon tirage » retire les noms de la page en laissant le paquet ouvert ; ils restent cachés si on referme puis rouvre le paquet pour rejouer l'animation.
 
 **Thème.** Le site s'ouvre en « nuit de Noël » (bleu nuit, or, neige), quel que soit le réglage du système. Le bouton lune / soleil passe en mode jour, et ce choix est retenu dans le navigateur du visiteur. Sur la page d'un participant, l'ambiance choisie par l'organisateur l'emporte : le bouton y fonctionne, mais seulement le temps de la visite.
 
@@ -46,25 +48,24 @@ Le tirage lui-même est une recherche avec retour arrière dans un ordre mélang
 
 ## Les liens personnels et la limite du secret
 
-Le résultat de chaque personne est placé après le `#` de son lien, encodé en base64url d'un JSON UTF-8 :
+Le résultat de chaque personne est placé dans le paramètre `c` de son lien (`tirage.html?c=…`), en base64url d'un format binaire compact (détaillé dans `draw.js`) :
 
-```json
-{"evt":"Noël famille Chouette","de":"Marie","a":["Paul","Léa"],"t":"nuit","m":"Budget 20 €","s":"q3V8…"}
-```
+- un octet de version, un octet d'ambiance (`nuit` ou `jour`) et le nombre de destinataires ;
+- un sel de 128 bits (voir plus bas) ;
+- le nom de l'événement, l'offreur, ses destinataires et le mot de l'organisateur, en UTF-8, séparés par un octet nul ;
+- une empreinte de 2 octets : un lien coupé ou modifié en route est refusé (« Ce lien semble abîmé ») au lieu de s'afficher à moitié.
 
-`t` est l'ambiance de la page (`nuit` ou `jour`), `m` le mot de l'organisateur (absent s'il n'y en a pas), `s` un sel aléatoire (voir plus bas). Un lien sans ces champs reste lisible.
+Les données sont dans un paramètre et pas après un `#`, parce que certaines messageries (Messenger) coupent les liens au `#`. En contrepartie, GitHub Pages reçoit le lien complet et peut le garder dans ses journaux, alors que la partie après un `#` ne quitte jamais le navigateur. Les pages ne transmettent leur adresse à aucun autre site (`no-referrer`, et aucune requête vers l'extérieur).
 
-Le mot de l'organisateur est recopié dans chaque lien, d'où sa limite de 400 caractères. Avec un message typique, un lien fait environ 300 caractères. Même dans le pire cas (tous les champs au maximum, avec des caractères qui prennent 3 octets en UTF-8), il reste sous la limite de 4 096 caractères acceptée par la page, ce que vérifient les tests.
-
-La partie après le `#` n'est jamais envoyée au serveur : GitHub Pages ne voit passer que `tirage.html`.
+Le mot de l'organisateur est recopié dans chaque lien, d'où sa limite de 400 caractères. Avec un message typique, un lien fait environ 220 caractères. Même dans le pire cas (tous les champs au maximum, avec des caractères qui prennent 3 octets en UTF-8), il reste sous la limite de 4 096 caractères acceptée par la page, ce que vérifient les tests.
 
 **Ce qui est protégé.** On part du principe que l'organisateur ne triche pas : c'est lui qui distribue les liens. Un participant, lui, ne peut pas retrouver le lien ni le tirage d'un autre à partir du sien :
 
-- chaque lien ne contient que le tirage de son destinataire. Il n'y a ni clé commune, ni numéro, ni graine partagée entre les liens ;
-- chaque lien porte un sel aléatoire de 128 bits (`s`). Même en connaissant le format et en essayant tous les destinataires possibles, on ne peut pas reconstruire le lien exact de quelqu'un d'autre ;
+- chaque lien ne contient que le tirage de son destinataire. Il n'y a ni clé commune ni numéro entre les liens ;
+- chaque lien porte un sel de 128 bits. Les sels d'un tirage sont dérivés, par HMAC-SHA-256, d'un germe aléatoire que seule la page de l'organisateur connaît (et sa sauvegarde, qui n'a ainsi pas à garder chaque sel). Depuis son propre sel, un participant ne peut retrouver ni le germe ni le sel d'un autre. Même en connaissant le format et en essayant tous les destinataires possibles, il ne peut donc pas reconstruire le lien exact de quelqu'un d'autre ;
 - remplacer son propre nom par celui d'un autre dans son lien ne fait que réafficher son propre tirage sous un autre nom.
 
-**Ce qui ne l'est pas.** L'encodage empêche de lire un lien d'un coup d'œil, mais ce n'est pas du chiffrement. Quelqu'un qui met la main sur le lien complet d'un autre participant (message transféré, écran partagé, téléphone prêté) peut le décoder et lire son tirage, même sans cliquer sur « Révéler ». Il faut donc envoyer chaque lien à son seul destinataire, en message privé.
+**Ce qui ne l'est pas.** L'encodage empêche de lire un lien d'un coup d'œil, mais ce n'est pas du chiffrement. Quelqu'un qui met la main sur le lien complet d'un autre participant (message transféré, écran partagé, téléphone prêté, journaux du serveur) peut le décoder et lire son tirage, même sans cliquer sur « Révéler ». Il faut donc envoyer chaque lien à son seul destinataire, en message privé.
 
 ## Sécurité
 

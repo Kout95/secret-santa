@@ -529,22 +529,33 @@
     return bytesToBase64Url(c.getRandomValues(new Uint8Array(16)));
   }
 
-  /**
-   * { evt, de, a } -> chaîne base64url.
-   * Chaque lien reçoit un sel aléatoire de 128 bits (champ "s") : il ne partage
-   * rien avec les autres liens, et connaître le format ne permet pas de reconstruire
-   * le lien de quelqu'un d'autre, même en essayant tous les destinataires possibles.
+  /*
+   * Chaque lien porte un sel de 128 bits (champ "s") : connaître le format ne permet pas
+   * de reconstruire le lien de quelqu'un d'autre, même en essayant tous les destinataires
+   * possibles. Au tirage, ces sels sont dérivés d'un germe aléatoire (deriveSalt), pour que
+   * la sauvegarde de l'organisateur n'ait à garder que le germe.
+   *
+   * Format d'un lien (binaire), en base64url :
+   *   octet 0 : version (1)
+   *   octet 1 : ambiance (0 = aucune, 1 = nuit, 2 = jour)
+   *   octet 2 : nombre de destinataires
+   *   octets 3 à 18 : sel (16 octets)
+   *   puis, en UTF-8 : événement, offreur, destinataires et mot de l'organisateur, séparés
+   *   par un octet nul (que le nettoyage des noms et du mot retire toujours)
+   *   2 derniers octets : empreinte de tout ce qui précède (un lien coupé en route est refusé)
    */
   const SALT_RE = /^[A-Za-z0-9_-]{22}$/;
+  const LINK_VERSION = 1;
 
+  /** { evt, de, a, t?, m?, s? } -> chaîne base64url. */
   function encodeResult(result) {
-    const data = { evt: result.evt, de: result.de, a: result.a };
-    if (AMBIANCES.includes(result.t)) data.t = result.t; // ambiance de la page du participant
-    const m = cleanMessage(result.m);
-    if (m) data.m = m; // le mot de l'organisateur, facultatif
-    // Le sel n'est fourni que pour reconstruire à l'identique un lien sauvegardé.
-    data.s = typeof result.s === "string" && SALT_RE.test(result.s) ? result.s : randomSalt();
-    return bytesToBase64Url(new TextEncoder().encode(JSON.stringify(data)));
+    const a = (Array.isArray(result.a) ? result.a : []).map(cleanName);
+    const text = [cleanName(result.evt), cleanName(result.de), ...a, cleanMessage(result.m)].join("\0");
+    // Le sel n'est fourni que pour reconstruire à l'identique un lien sauvegardé, ou parce qu'il
+    // est dérivé du germe du tirage.
+    const s = typeof result.s === "string" && SALT_RE.test(result.s) ? result.s : randomSalt();
+    const head = Uint8Array.of(LINK_VERSION, AMBIANCES.indexOf(result.t) + 1, a.length);
+    return bytesToBase64Url(withChecksum(concat([head, base64UrlToBytes(s), new TextEncoder().encode(text)]), LINK_CHECK));
   }
 
   /**
@@ -565,39 +576,110 @@
       if (typeof str !== "string") return null;
       str = str.replace(/^#/, "").trim();
       if (!str || str.length > MAX_LINK_LENGTH || !/^[A-Za-z0-9_-]+$/.test(str)) return null;
-      const json = new TextDecoder("utf-8", { fatal: true }).decode(base64UrlToBytes(str));
-      const data = JSON.parse(json);
-      if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-      if (data.s !== undefined && typeof data.s !== "string") return null;
-
-      // Mêmes règles que la page de l'organisateur : un lien qui ne les respecte pas
-      // n'a pas pu être produit par elle.
-      const text = (v, max) => {
-        if (typeof v !== "string") return null;
-        const c = cleanName(v);
-        return c && c.length <= max ? c : null;
-      };
-      const evt = text(data.evt, MAX_EVENT_LENGTH);
-      const de = text(data.de, MAX_NAME_LENGTH);
-      if (!evt || !de || !Array.isArray(data.a)) return null;
-      if (data.a.length === 0 || data.a.length > MAX_K) return null;
-      const a = data.a.map((x) => text(x, MAX_NAME_LENGTH));
-      if (a.some((x) => !x)) return null;
-      const keys = new Set(a.map(nameKey));
-      if (keys.size !== a.length || keys.has(nameKey(de))) return null; // doublon ou soi-même
-      const out = { evt, de, a };
-      if (AMBIANCES.includes(data.t)) out.t = data.t;
-      if (data.m !== undefined) {
-        if (typeof data.m !== "string") return null;
-        const m = cleanMessage(data.m);
-        if (m.length > MAX_MESSAGE_LENGTH) return null;
-        if (m) out.m = m;
-      }
-      if (typeof data.s === "string" && SALT_RE.test(data.s)) out.s = data.s;
-      return out;
+      const body = stripChecksum(base64UrlToBytes(str), LINK_CHECK);
+      if (!body || body.length < 19 || body[0] !== LINK_VERSION) return null;
+      const k = body[2];
+      const parts = new TextDecoder("utf-8", { fatal: true }).decode(body.subarray(19)).split("\0");
+      if (parts.length !== k + 3) return null;
+      return checkLink({
+        evt: parts[0],
+        de: parts[1],
+        a: parts.slice(2, k + 2),
+        t: AMBIANCES[body[1] - 1],
+        m: parts[k + 2],
+        s: bytesToBase64Url(body.subarray(3, 19)),
+      });
     } catch (e) {
       return null;
     }
+  }
+
+  /**
+   * Mêmes règles que la page de l'organisateur : un lien qui ne les respecte pas n'a pas
+   * pu être produit par elle.
+   */
+  function checkLink(fields) {
+    const text = (v, max) => {
+      if (typeof v !== "string") return null;
+      const c = cleanName(v);
+      return c && c.length <= max ? c : null;
+    };
+    const evt = text(fields.evt, MAX_EVENT_LENGTH);
+    const de = text(fields.de, MAX_NAME_LENGTH);
+    if (!evt || !de || !Array.isArray(fields.a)) return null;
+    if (fields.a.length === 0 || fields.a.length > MAX_K) return null;
+    const a = fields.a.map((x) => text(x, MAX_NAME_LENGTH));
+    if (a.some((x) => !x)) return null;
+    const keys = new Set(a.map(nameKey));
+    if (keys.size !== a.length || keys.has(nameKey(de))) return null; // doublon ou soi-même
+    const out = { evt, de, a };
+    if (AMBIANCES.includes(fields.t)) out.t = fields.t;
+    if (fields.m !== undefined) {
+      const m = cleanMessage(fields.m);
+      if (m.length > MAX_MESSAGE_LENGTH) return null;
+      if (m) out.m = m;
+    }
+    if (typeof fields.s === "string" && SALT_RE.test(fields.s)) out.s = fields.s;
+    return out;
+  }
+
+  /*
+   * Empreinte de 2 octets (FNV-1a), ajoutée à la fin des liens et des sauvegardes : un lien
+   * coupé ou modifié en route (messagerie, SMS) est reconnu comme tel. Ce n'est pas une
+   * signature. Le point de départ diffère entre liens et sauvegardes, pour qu'on ne les
+   * confonde pas.
+   */
+  const LINK_CHECK = 0x811c9dc5;
+  const BACKUP_CHECK = 0x050c5d1f;
+
+  function checksum(bytes, start) {
+    let h = start;
+    for (let i = 0; i < bytes.length; i++) {
+      h ^= bytes[i];
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return Uint8Array.of((h >>> 8) & 0xff, h & 0xff);
+  }
+
+  function withChecksum(bytes, start) {
+    return concat([bytes, checksum(bytes, start)]);
+  }
+
+  /** Les octets sans l'empreinte, ou null si elle ne correspond pas. */
+  function stripChecksum(bytes, start) {
+    if (bytes.length < 3) return null;
+    const body = bytes.subarray(0, bytes.length - 2);
+    const c = checksum(body, start);
+    return c[0] === bytes[bytes.length - 2] && c[1] === bytes[bytes.length - 1] ? body : null;
+  }
+
+  /**
+   * Sel du lien de `de`, dérivé du germe du tirage (16 octets aléatoires, en base64url)
+   * par HMAC-SHA-256. Depuis son propre sel, un participant ne peut retrouver ni le germe
+   * ni le sel d'un autre.
+   */
+  async function deriveSalt(seed, de) {
+    if (typeof seed !== "string" || !SALT_RE.test(seed)) throw new Error("Germe invalide.");
+    const subtle = webCrypto().subtle;
+    const key = await subtle.importKey("raw", base64UrlToBytes(seed), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const mac = await subtle.sign("HMAC", key, new TextEncoder().encode("sous-le-sapin:sel:" + nameKey(de)));
+    return bytesToBase64Url(new Uint8Array(mac).subarray(0, 16));
+  }
+
+  /**
+   * Les liens d'un tirage : un germe aléatoire, dont est dérivé le sel de chaque lien.
+   * common : { evt, t, m } ; results : [{ de, a }].
+   * Retourne { seed, codes: [{ name, code }] } ; le germe sert à la sauvegarde.
+   */
+  async function encodeDraw(common, results) {
+    const seed = randomSalt();
+    const codes = await Promise.all(
+      results.map(async ({ de, a }) => ({
+        name: de,
+        code: encodeResult({ evt: common.evt, t: common.t, m: common.m, de, a, s: await deriveSalt(seed, de) }),
+      }))
+    );
+    return { seed, codes };
   }
 
   /* ------------------------------------------------------------------ */
@@ -616,7 +698,11 @@
    *              chiffré en AES-256-GCM avec une clé dérivée du mot de passe
    *              (PBKDF2-SHA-256, 600 000 itérations). Les deux premiers octets
    *              sont authentifiés avec le reste.
-   * JSON : { evt, t, p: [[de, [a…], s], …] }
+   *   2 derniers octets : empreinte de tout ce qui précède. Une sauvegarde coupée en
+   *              route est signalée comme telle, avant même le mot de passe, au lieu de
+   *              passer pour un mauvais mot de passe.
+   * JSON : { evt, t, m, g, p: [[de, [a…]], …] }, g étant le germe dont sont dérivés les
+   *   sels des liens (deriveSalt) : la sauvegarde n'a pas à garder chaque sel.
    *
    * Rien ne relie la sauvegarde aux liens des participants : un participant ne peut
    * ni la deviner ni la reconstruire à partir du sien.
@@ -677,11 +763,13 @@
   }
 
   /**
-   * codes : les parties après le # de tous les liens d'un même tirage.
-   * Retourne la sauvegarde (chaîne base64url). Mot de passe facultatif.
+   * codes : les codes de tous les liens d'un même tirage ; seed : le germe dont sont
+   * dérivés leurs sels (encodeDraw). Retourne la sauvegarde (chaîne base64url).
+   * Mot de passe facultatif.
    */
   async function createBackup(codes, opts) {
     const password = (opts && opts.password) || "";
+    const seed = opts && opts.seed;
     if (!Array.isArray(codes) || codes.length === 0 || codes.length > MAX_PARTICIPANTS) {
       throw new Error("Rien à sauvegarder.");
     }
@@ -692,18 +780,25 @@
       throw new Error("Les liens ne viennent pas du même tirage.");
     }
     if (new Set(parts.map((p) => nameKey(p.de))).size !== parts.length) throw new Error("Participant en double.");
+    if (typeof seed !== "string" || !SALT_RE.test(seed)) throw new Error("Germe du tirage manquant.");
+    const salts = await Promise.all(parts.map((p) => deriveSalt(seed, p.de)));
+    if (salts.some((s, i) => s !== parts[i].s)) throw new Error("Les liens ne viennent pas de ce tirage.");
 
-    const json = JSON.stringify({ evt, t, m, p: parts.map((p) => [p.de, p.a, p.s]) });
+    const json = JSON.stringify({ evt, t, m, g: seed, p: parts.map((p) => [p.de, p.a]) });
     const packed = await deflate(new TextEncoder().encode(json));
-    if (!password) return bytesToBase64Url(concat([Uint8Array.of(BACKUP_VERSION, 0), packed]));
-
-    const header = Uint8Array.of(BACKUP_VERSION, 1);
-    const c = webCrypto();
-    const salt = c.getRandomValues(new Uint8Array(16));
-    const iv = c.getRandomValues(new Uint8Array(12));
-    const key = await deriveKey(password, salt);
-    const sealed = new Uint8Array(await c.subtle.encrypt({ name: "AES-GCM", iv, additionalData: header }, key, packed));
-    return bytesToBase64Url(concat([header, salt, iv, sealed]));
+    let bytes;
+    if (!password) {
+      bytes = concat([Uint8Array.of(BACKUP_VERSION, 0), packed]);
+    } else {
+      const header = Uint8Array.of(BACKUP_VERSION, 1);
+      const c = webCrypto();
+      const salt = c.getRandomValues(new Uint8Array(16));
+      const iv = c.getRandomValues(new Uint8Array(12));
+      const key = await deriveKey(password, salt);
+      const sealed = new Uint8Array(await c.subtle.encrypt({ name: "AES-GCM", iv, additionalData: header }, key, packed));
+      bytes = concat([header, salt, iv, sealed]);
+    }
+    return bytesToBase64Url(withChecksum(bytes, BACKUP_CHECK));
   }
 
   function concat(arrays) {
@@ -716,11 +811,19 @@
     return out;
   }
 
+  /**
+   * Les octets d'une sauvegarde. Coupée en route, elle peut finir par un caractère base64
+   * orphelin : on l'ignore, et l'empreinte signale ensuite la coupure.
+   */
+  function backupBytes(str) {
+    return base64UrlToBytes(str.length % 4 === 1 ? str.slice(0, -1) : str);
+  }
+
   /** La sauvegarde demande-t-elle un mot de passe ? null si elle est illisible. */
   function backupNeedsPassword(str) {
     try {
       if (typeof str !== "string" || !str || str.length > MAX_BACKUP_LENGTH || !/^[A-Za-z0-9_-]+$/.test(str)) return null;
-      const bytes = base64UrlToBytes(str);
+      const bytes = backupBytes(str);
       if (bytes.length < 3 || bytes[0] !== BACKUP_VERSION || bytes[1] > 1) return null;
       return bytes[1] === 1;
     } catch (e) {
@@ -730,19 +833,23 @@
 
   /**
    * Relit une sauvegarde. Ne lève jamais d'exception. Retourne :
-   *   { status: "ok", evt, t, codes: [{ name, code }] }  (liens identiques aux originaux)
+   *   { status: "ok", evt, t, m, seed, codes: [{ name, code }] }  (liens identiques aux originaux)
+   *   { status: "truncated" }       sauvegarde coupée ou modifiée en route (vu avant le mot de passe)
    *   { status: "password" }        mot de passe nécessaire
-   *   { status: "wrong-password" }  mot de passe faux (ou sauvegarde modifiée)
+   *   { status: "wrong-password" }  mot de passe faux (ou chiffré modifié)
    *   { status: "invalid" }         sauvegarde abîmée ou forgée
    */
   async function readBackup(str, opts) {
     const password = (opts && opts.password) || "";
     const needs = backupNeedsPassword(str);
     if (needs === null) return { status: "invalid" };
-    if (needs && !password) return { status: "password" };
     let packed;
     try {
-      const bytes = base64UrlToBytes(str);
+      const raw = backupBytes(str);
+      const bytes = stripChecksum(raw, BACKUP_CHECK);
+      // Un lien de participant collé à la place n'est pas une sauvegarde coupée.
+      if (!bytes) return { status: stripChecksum(raw, LINK_CHECK) ? "invalid" : "truncated" };
+      if (needs && !password) return { status: "password" };
       if (!needs) {
         packed = bytes.subarray(2);
       } else {
@@ -762,15 +869,17 @@
       if (!data || typeof data !== "object" || !Array.isArray(data.p)) return { status: "invalid" };
       if (data.p.length === 0 || data.p.length > MAX_PARTICIPANTS) return { status: "invalid" };
       const t = AMBIANCES.includes(data.t) ? data.t : undefined;
+      if (typeof data.evt !== "string") return { status: "invalid" };
       if (data.m !== undefined && typeof data.m !== "string") return { status: "invalid" };
+      if (typeof data.g !== "string" || !SALT_RE.test(data.g)) return { status: "invalid" };
       const m = data.m;
       const seen = new Set();
       const codes = [];
       for (const entry of data.p) {
-        if (!Array.isArray(entry) || entry.length !== 3) return { status: "invalid" };
-        const [de, a, s] = entry;
-        if (typeof s !== "string" || !SALT_RE.test(s)) return { status: "invalid" };
-        const code = encodeResult({ evt: data.evt, de, a, t, m, s });
+        if (!Array.isArray(entry) || entry.length !== 2) return { status: "invalid" };
+        const [de, a] = entry;
+        if (typeof de !== "string" || !Array.isArray(a) || a.some((x) => typeof x !== "string")) return { status: "invalid" };
+        const code = encodeResult({ evt: data.evt, de, a, t, m, s: await deriveSalt(data.g, de) });
         // Chaque lien reconstruit doit passer les mêmes contrôles qu'un lien reçu.
         const check = parseLink(code);
         if (!check || seen.has(nameKey(check.de))) return { status: "invalid" };
@@ -778,7 +887,7 @@
         codes.push({ name: check.de, code });
       }
       const first = parseLink(codes[0].code);
-      return { status: "ok", evt: first.evt, t, m: first.m || "", codes };
+      return { status: "ok", evt: first.evt, t, m: first.m || "", seed: data.g, codes };
     } catch (e) {
       return { status: "invalid" };
     }
@@ -802,7 +911,9 @@
     validateAssignment,
     draw,
     randomSalt,
+    deriveSalt,
     encodeResult,
+    encodeDraw,
     decodeResult,
     parseLink,
     createBackup,

@@ -14,6 +14,35 @@ function seeded(seed) {
   };
 }
 
+/*
+ * Liens et sauvegardes fabriqués à la main, d'après le format documenté dans draw.js,
+ * pour tester ce que la page accepte d'un lien forgé.
+ */
+const LINK_CHECK = 0x811c9dc5;
+const BACKUP_CHECK = 0x050c5d1f;
+
+function fnv(bytes, start) {
+  let h = start;
+  for (const b of bytes) {
+    h ^= b;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return Buffer.from([(h >>> 8) & 0xff, h & 0xff]);
+}
+
+/** Ajoute (ou remplace, avec replace) l'empreinte de 2 octets. */
+function sealed(body, start, replace = false) {
+  const b = replace ? body.subarray(0, body.length - 2) : body;
+  return Buffer.concat([b, fnv(b, start)]);
+}
+
+/** texts : [événement, offreur, destinataires…, mot]. */
+function forgeLink({ v = 1, t = 0, k, s = Buffer.alloc(16, 7), texts, raw }) {
+  const text = raw || Buffer.from(texts.join("\0"));
+  const head = Buffer.from([v, t, k === undefined ? texts.length - 3 : k]);
+  return sealed(Buffer.concat([head, s, text]), LINK_CHECK).toString("base64url");
+}
+
 /* Vérification indépendante de draw.js : chaque règle, écrite à plat. */
 function checkRules(cfg, assignment) {
   const { participants, k } = cfg;
@@ -276,14 +305,14 @@ test("accents : noms, nom d'événement et liens", () => {
   const code = D.encodeResult(payload);
   assert.match(code, /^[A-Za-z0-9_-]+$/, "base64url sans + / =");
   assert.deepEqual(D.decodeResult(code), payload);
-  assert.deepEqual(D.decodeResult("#" + code), payload);
-  // Le format JSON est bien celui annoncé, plus le sel aléatoire « s ».
-  const json = JSON.parse(Buffer.from(code, "base64url").toString("utf8"));
-  assert.deepEqual(Object.keys(json), ["evt", "de", "a", "s"]);
-  assert.deepEqual({ evt: json.evt, de: json.de, a: json.a }, payload);
-  // Un lien sans sel (format de base) reste lisible.
-  const plain = Buffer.from(JSON.stringify(payload)).toString("base64url");
-  assert.deepEqual(D.decodeResult(plain), payload);
+  // Le format est bien celui annoncé : version, ambiance, nombre de destinataires, sel,
+  // textes séparés par un octet nul, empreinte.
+  const bytes = Buffer.from(code, "base64url");
+  assert.deepEqual([...bytes.subarray(0, 3)], [1, 0, 2]);
+  assert.equal(bytes.subarray(19, -2).toString("utf8"), [evt, "Éloïse", "Zoé", "François", ""].join("\0"));
+  assert.deepEqual(bytes.subarray(-2), fnv(bytes.subarray(0, -2), LINK_CHECK));
+  // L'ancien format (JSON en base64url) n'est plus lu.
+  assert.equal(D.decodeResult(Buffer.from(JSON.stringify(payload)).toString("base64url")), null);
 });
 
 test("un participant ne peut pas reconstruire le lien d'un autre", () => {
@@ -300,7 +329,7 @@ test("un participant ne peut pas reconstruire le lien d'un autre", () => {
     for (let j = i + 1; j < others.length; j++) {
       for (const a of [[others[i], others[j]], [others[j], others[i]]]) {
         candidates.push(D.encodeResult({ evt, de: "Paul", a }));
-        candidates.push(Buffer.from(JSON.stringify({ evt, de: "Paul", a })).toString("base64url"));
+        candidates.push(forgeLink({ texts: [evt, "Paul", ...a, ""] }));
       }
     }
   }
@@ -314,8 +343,8 @@ test("un participant ne peut pas reconstruire le lien d'un autre", () => {
   for (let t = 0; t < 2000; t++) salts.add(D.randomSalt());
   assert.equal(salts.size, 2000);
   for (const s of salts) assert.match(s, /^[A-Za-z0-9_-]{22}$/);
-  const marie = JSON.parse(Buffer.from(links.Marie, "base64url").toString("utf8"));
-  const paul = JSON.parse(Buffer.from(links.Paul, "base64url").toString("utf8"));
+  const marie = D.parseLink(links.Marie);
+  const paul = D.parseLink(links.Paul);
   assert.notEqual(marie.s, paul.s);
 
   // Le lien de Marie ne contient que son propre tirage.
@@ -323,18 +352,34 @@ test("un participant ne peut pas reconstruire le lien d'un autre", () => {
   assert.deepEqual(marie.a, assignment.Marie);
 });
 
+test("germe : chaque sel en est dérivé, tous différents, et rien ne le révèle", async () => {
+  const results = [{ de: "Marie", a: ["Paul"] }, { de: "Paul", a: ["Léa"] }, { de: "Léa", a: ["Marie"] }];
+  const { seed, codes } = await D.encodeDraw({ evt: "Noël", t: "nuit" }, results);
+  assert.match(seed, /^[A-Za-z0-9_-]{22}$/);
+  assert.deepEqual(codes.map((c) => c.name), ["Marie", "Paul", "Léa"]);
+  const parts = codes.map((c) => D.parseLink(c.code));
+  for (const p of parts) assert.equal(p.s, await D.deriveSalt(seed, p.de));
+  assert.equal(new Set(parts.map((p) => p.s)).size, 3, "un sel par lien");
+  assert.equal(await D.deriveSalt(seed, "marie"), parts[0].s, "la casse ne change pas le sel");
+  for (const c of codes) assert.ok(!Buffer.from(c.code, "base64url").includes(Buffer.from(seed, "base64url")), "germe dans un lien");
+  // Un nouveau tirage a un nouveau germe, donc d'autres sels.
+  const again = await D.encodeDraw({ evt: "Noël", t: "nuit" }, results);
+  assert.notEqual(again.seed, seed);
+  assert.notEqual(D.parseLink(again.codes[0].code).s, parts[0].s);
+  await assert.rejects(D.deriveSalt("court", "Marie"));
+});
+
 test("ambiance : portée par le lien, nuit par défaut côté organisateur", () => {
   assert.deepEqual(D.AMBIANCES, ["nuit", "jour"]);
-  for (const t of D.AMBIANCES) {
+  D.AMBIANCES.forEach((t, i) => {
     const code = D.encodeResult({ evt: "Noël", de: "Marie", a: ["Paul"], t });
     assert.deepEqual(D.decodeResult(code), { evt: "Noël", de: "Marie", a: ["Paul"], t });
-    const json = JSON.parse(Buffer.from(code, "base64url").toString("utf8"));
-    assert.deepEqual(Object.keys(json), ["evt", "de", "a", "t", "s"]);
-  }
+    assert.equal(Buffer.from(code, "base64url")[1], i + 1, `octet d'ambiance de ${t}`);
+  });
   // Ambiance inconnue : ignorée à l'encodage comme au décodage, le lien reste lisible.
   const unknown = D.encodeResult({ evt: "Noël", de: "Marie", a: ["Paul"], t: "arc-en-ciel" });
   assert.deepEqual(D.decodeResult(unknown), { evt: "Noël", de: "Marie", a: ["Paul"] });
-  const forged = Buffer.from(JSON.stringify({ evt: "Noël", de: "Marie", a: ["Paul"], t: 42 })).toString("base64url");
+  const forged = forgeLink({ t: 42, texts: ["Noël", "Marie", "Paul", ""] });
   assert.deepEqual(D.decodeResult(forged), { evt: "Noël", de: "Marie", a: ["Paul"] });
 });
 
@@ -348,8 +393,8 @@ test("sécurité : noms spéciaux en JavaScript (__proto__, constructor…)", ()
   const rng = seeded(9);
   for (let t = 0; t < 50; t++) checkRules(cfg, D.draw(cfg, { rng }));
   assert.equal(Object.prototype.polluted, undefined);
-  const forged = Buffer.from('{"evt":"Noël","de":"Marie","a":["Paul"],"__proto__":{"polluted":1}}').toString("base64url");
-  assert.deepEqual(D.decodeResult(forged), { evt: "Noël", de: "Marie", a: ["Paul"] });
+  const forged = forgeLink({ texts: ["Noël", "__proto__", "constructor", ""] });
+  assert.deepEqual(D.decodeResult(forged), { evt: "Noël", de: "__proto__", a: ["constructor"] });
   assert.equal({}.polluted, undefined, "pas de pollution de prototype");
 });
 
@@ -360,28 +405,31 @@ test("sécurité : caractères invisibles et d'inversion de sens retirés des no
   // Les émojis composés gardent leurs liants (U+200D).
   assert.equal(D.cleanName("Famille 👨‍👩‍👧"), "Famille 👨‍👩‍👧");
   // Un lien forgé avec des invisibles est nettoyé à l'affichage.
-  const code = Buffer.from(JSON.stringify({ evt: "No‮ël", de: "Ma‎rie", a: ["Pa⁦ul"] })).toString("base64url");
+  const code = forgeLink({ texts: ["No‮ël", "Ma‎rie", "Pa⁦ul", ""] });
   assert.deepEqual(D.decodeResult(code), { evt: "Noël", de: "Marie", a: ["Paul"] });
 });
 
 test("sécurité : un lien forgé hors des règles de l'organisateur est refusé", () => {
-  const enc = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
   const ok = { evt: "Noël", de: "Marie", a: ["Paul"] };
-  assert.deepEqual(D.decodeResult(enc(ok)), ok);
+  assert.deepEqual(D.decodeResult(forgeLink({ texts: ["Noël", "Marie", "Paul", ""] })), ok);
   const refused = {
-    "se tirer soi-même": { ...ok, a: ["Marie"] },
-    "soi-même, autre casse": { ...ok, a: ["marie"] },
-    "doublon": { ...ok, a: ["Paul", "paul"] },
-    "trop de destinataires": { ...ok, a: Array.from({ length: D.MAX_K + 1 }, (_, i) => "P" + i) },
-    "événement trop long": { ...ok, evt: "x".repeat(D.MAX_EVENT_LENGTH + 1) },
-    "nom trop long": { ...ok, de: "x".repeat(D.MAX_NAME_LENGTH + 1) },
-    "destinataire trop long": { ...ok, a: ["x".repeat(D.MAX_NAME_LENGTH + 1)] },
-    "tableau au lieu d'objet": [ok],
-    "sel non textuel": { ...ok, s: 1 },
+    "se tirer soi-même": { texts: ["Noël", "Marie", "Marie", ""] },
+    "soi-même, autre casse": { texts: ["Noël", "Marie", "marie", ""] },
+    "doublon": { texts: ["Noël", "Marie", "Paul", "paul", ""] },
+    "trop de destinataires": { texts: ["Noël", "Marie", ...Array.from({ length: D.MAX_K + 1 }, (_, i) => "P" + i), ""] },
+    "aucun destinataire": { texts: ["Noël", "Marie", ""] },
+    "événement vide": { texts: ["", "Marie", "Paul", ""] },
+    "événement trop long": { texts: ["x".repeat(D.MAX_EVENT_LENGTH + 1), "Marie", "Paul", ""] },
+    "nom trop long": { texts: ["Noël", "x".repeat(D.MAX_NAME_LENGTH + 1), "Paul", ""] },
+    "destinataire trop long": { texts: ["Noël", "Marie", "x".repeat(D.MAX_NAME_LENGTH + 1), ""] },
+    "nombre de destinataires faux": { k: 2, texts: ["Noël", "Marie", "Paul", ""] },
+    "champ en trop": { k: 1, texts: ["Noël", "Marie", "Paul", "mot", "encore"] },
+    "autre version": { v: 2, texts: ["Noël", "Marie", "Paul", ""] },
+    "texte qui n'est pas de l'UTF-8": { k: 1, raw: Buffer.from([0x4e, 0, 0x4d, 0, 0x50, 0, 0xff]) },
   };
-  for (const [label, o] of Object.entries(refused)) assert.equal(D.decodeResult(enc(o)), null, label);
+  for (const [label, o] of Object.entries(refused)) assert.equal(D.decodeResult(forgeLink(o)), null, label);
   // Lien démesuré : refusé avant même d'être décodé.
-  const huge = enc({ ...ok, s: "x".repeat(10000) });
+  const huge = forgeLink({ texts: ["Noël", "Marie", "Paul", "x".repeat(10000)] });
   assert.ok(huge.length > D.MAX_LINK_LENGTH);
   assert.equal(D.decodeResult(huge), null);
   // Le plus long lien légitime possible tient dans la limite : tout au maximum,
@@ -402,23 +450,23 @@ test("mot de l'organisateur : porté par le lien, nettoyé, limité", () => {
   const m = "Budget 20 €.\nÉchange le 24 au soir 🎄";
   const code = D.encodeResult({ ...base, m });
   assert.deepEqual(D.decodeResult(code), { ...base, m });
-  assert.deepEqual(Object.keys(JSON.parse(Buffer.from(code, "base64url").toString("utf8"))), ["evt", "de", "a", "t", "m", "s"]);
+  assert.ok(Buffer.from(code, "base64url").subarray(19, -2).toString("utf8").endsWith("\0" + m), "le mot en dernier");
 
-  // Facultatif : absent du lien s'il est vide ou fait seulement d'espaces.
+  // Facultatif : vide dans le lien s'il est vide ou fait seulement d'espaces.
   for (const empty of ["", "   \n\n  ", undefined]) {
     const c = D.encodeResult({ ...base, m: empty });
-    assert.deepEqual(Object.keys(JSON.parse(Buffer.from(c, "base64url").toString("utf8"))), ["evt", "de", "a", "t", "s"]);
+    assert.ok(Buffer.from(c, "base64url").subarray(19, -2).toString("utf8").endsWith("Paul\0"), JSON.stringify(empty));
+    assert.deepEqual(D.decodeResult(c), base);
   }
 
   // Nettoyage : invisibles retirés, retours à la ligne gardés (deux lignes vides au plus).
   assert.equal(D.cleanMessage("  Budget‮ 20 €\r\n\r\n\r\n\r\nChez   Mamie​  "), "Budget 20 €\n\nChez Mamie");
   assert.equal(D.cleanMessage("<img src=x onerror=alert(1)>"), "<img src=x onerror=alert(1)>", "texte brut, affiché tel quel");
 
-  // Un lien forgé avec un message trop long ou non textuel est refusé.
-  const enc = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
-  assert.equal(D.decodeResult(enc({ ...base, m: "x".repeat(D.MAX_MESSAGE_LENGTH + 1) })), null);
-  assert.equal(D.decodeResult(enc({ ...base, m: 42 })), null);
-  assert.deepEqual(D.decodeResult(enc({ ...base, m: "x".repeat(D.MAX_MESSAGE_LENGTH) })).m.length, D.MAX_MESSAGE_LENGTH);
+  // Un lien forgé avec un message trop long est refusé.
+  const forge = (msg) => forgeLink({ t: 1, texts: ["Noël", "Marie", "Paul", msg] });
+  assert.equal(D.decodeResult(forge("x".repeat(D.MAX_MESSAGE_LENGTH + 1))), null);
+  assert.equal(D.decodeResult(forge("x".repeat(D.MAX_MESSAGE_LENGTH))).m.length, D.MAX_MESSAGE_LENGTH);
 });
 
 test("mot de l'organisateur : un lien typique reste court", () => {
@@ -429,109 +477,156 @@ test("mot de l'organisateur : un lien typique reste court", () => {
     t: "nuit",
     m: "Budget 20 €, échange le 24 au soir chez Mamie. Pensez à emballer !",
   });
-  const url = "https://kout95.github.io/secret-santa/tirage.html#" + code;
-  assert.ok(url.length < 400, `lien de ${url.length} caractères`);
+  const url = "https://kout95.github.io/secret-santa/tirage.html?c=" + code;
+  assert.ok(url.length < 250, `lien de ${url.length} caractères`);
+});
+
+test("lien coupé ou modifié en route : refusé grâce à l'empreinte", () => {
+  // Sel fixe : le test est le même à chaque lancement.
+  const code = D.encodeResult({ evt: "Noël", de: "Marie", a: ["Paul"], m: "Budget 20 € chez Mamie", s: "A".repeat(22) });
+  for (let cut = 1; cut < code.length - 4; cut++) assert.equal(D.decodeResult(code.slice(0, -cut)), null, `coupé de ${cut}`);
+  // Une lettre du mot changée : le texte resterait lisible, l'empreinte le refuse.
+  const bytes = Buffer.from(code, "base64url");
+  bytes[bytes.length - 4] ^= 1;
+  assert.equal(D.decodeResult(bytes.toString("base64url")), null);
 });
 
 /* ---------------- Sauvegarde de l'organisateur ---------------- */
 
-function sampleCodes(t = "nuit") {
+/** Un tirage de 5 personnes : { seed, codes } comme le fait la page. */
+async function sample(t = "nuit", m) {
   const evt = "Noël famille Chouette";
   const participants = ["Marie", "Paul", "Léa", "Hugo", "Éloïse"];
   const assignment = D.draw({ participants, k: 2, exclusions: [], noReciprocity: false });
-  return participants.map((p) => D.encodeResult({ evt, de: p, a: assignment[p], t }));
+  const { seed, codes } = await D.encodeDraw({ evt, t, m }, participants.map((de) => ({ de, a: assignment[de] })));
+  return { seed, codes: codes.map((c) => c.code) };
+}
+
+/** Sauvegarde en clair fabriquée à la main (avec empreinte). */
+function packBackup(obj) {
+  const z = require("node:zlib").deflateRawSync(Buffer.from(JSON.stringify(obj)));
+  return sealed(Buffer.concat([Buffer.from([1, 0]), z]), BACKUP_CHECK).toString("base64url");
 }
 
 test("sauvegarde sans mot de passe : mêmes liens, au caractère près", async () => {
-  const codes = sampleCodes("jour");
-  const backup = await D.createBackup(codes);
+  const { seed, codes } = await sample("jour");
+  const backup = await D.createBackup(codes, { seed });
   assert.match(backup, /^[A-Za-z0-9_-]+$/);
   assert.equal(D.backupNeedsPassword(backup), false);
   const r = await D.readBackup(backup);
   assert.equal(r.status, "ok");
   assert.equal(r.evt, "Noël famille Chouette");
   assert.equal(r.t, "jour");
+  assert.equal(r.seed, seed, "le germe revient, pour pouvoir resauvegarder");
   assert.deepEqual(r.codes.map((c) => c.code), codes, "liens reconstruits identiques");
   assert.deepEqual(r.codes.map((c) => c.name), ["Marie", "Paul", "Léa", "Hugo", "Éloïse"]);
 });
 
 test("sauvegarde avec mot de passe : chiffrée, inutilisable sans le bon mot de passe", async () => {
-  const codes = sampleCodes();
-  const backup = await D.createBackup(codes, { password: "Sapin-2026 ❄" });
+  const { seed, codes } = await sample();
+  const backup = await D.createBackup(codes, { password: "Sapin-2026 ❄", seed });
   assert.equal(D.backupNeedsPassword(backup), true);
   assert.deepEqual(await D.readBackup(backup), { status: "password" });
   assert.deepEqual(await D.readBackup(backup, { password: "sapin-2026 ❄" }), { status: "wrong-password" });
   const r = await D.readBackup(backup, { password: "Sapin-2026 ❄" });
   assert.equal(r.status, "ok");
   assert.deepEqual(r.codes.map((c) => c.code), codes);
-  // Rien de lisible dans la sauvegarde chiffrée.
+  // Rien de lisible dans la sauvegarde chiffrée, pas même le germe.
   const raw = Buffer.from(backup, "base64url");
   for (const word of ["Marie", "Paul", "Noël", "Chouette"]) assert.ok(!raw.includes(Buffer.from(word)), word);
+  assert.ok(!raw.includes(Buffer.from(seed, "base64url")), "germe en clair");
   // Deux sauvegardes du même tirage diffèrent (sel et IV aléatoires).
-  assert.notEqual(await D.createBackup(codes, { password: "Sapin-2026 ❄" }), backup);
+  assert.notEqual(await D.createBackup(codes, { password: "Sapin-2026 ❄", seed }), backup);
+});
+
+test("sauvegarde : courte, grâce au germe", async () => {
+  const participants = ["Marie", "Paul", "Léa", "Hugo", "Inès", "Camille", "Lucas", "Zoé", "Jules", "Emma"];
+  const assignment = D.draw({ participants, k: 1, exclusions: [], noReciprocity: false });
+  const m = "Budget 25 € par cadeau. Échange le 24 décembre au soir chez Mamie.";
+  const { seed, codes } = await D.encodeDraw({ evt: "Noël de la famille", t: "nuit", m }, participants.map((de) => ({ de, a: assignment[de] })));
+  const backup = await D.createBackup(codes.map((c) => c.code), { password: "sapin", seed });
+  const url = "https://kout95.github.io/secret-santa/index.html?orga=" + backup;
+  assert.ok(url.length < 450, `lien organisateur de ${url.length} caractères pour 10 personnes`);
+});
+
+test("sauvegarde coupée en route : signalée comme telle, avant le mot de passe", async () => {
+  const { seed, codes } = await sample();
+  for (const password of ["", "secret"]) {
+    const backup = await D.createBackup(codes, { password, seed });
+    for (const cut of [1, 3, 10, 40]) {
+      assert.deepEqual(await D.readBackup(backup.slice(0, -cut)), { status: "truncated" }, `${password || "en clair"}, coupée de ${cut}`);
+    }
+  }
 });
 
 test("sauvegarde : modifiée, abîmée ou forgée, elle est refusée sans exception", async () => {
-  const codes = sampleCodes();
-  const sealed = await D.createBackup(codes, { password: "secret" });
-  const bytes = Buffer.from(sealed, "base64url");
-  bytes[bytes.length - 1] ^= 1; // un bit change dans le chiffré
-  assert.equal((await D.readBackup(bytes.toString("base64url"), { password: "secret" })).status, "wrong-password");
-  const header = Buffer.from(sealed, "base64url");
+  const { seed, codes } = await sample();
+  const backup = await D.createBackup(codes, { password: "secret", seed });
+  const bytes = Buffer.from(backup, "base64url");
+  bytes[bytes.length - 3] ^= 1; // un bit change dans le chiffré…
+  assert.equal((await D.readBackup(bytes.toString("base64url"), { password: "secret" })).status, "truncated", "…l'empreinte le voit");
+  // Même avec une empreinte recalculée, le chiffrement authentifié le refuse.
+  assert.equal((await D.readBackup(sealed(bytes, BACKUP_CHECK, true).toString("base64url"), { password: "secret" })).status, "wrong-password");
+  const header = Buffer.from(backup, "base64url");
   header[1] = 0; // se faire passer pour une sauvegarde en clair
-  assert.equal((await D.readBackup(header.toString("base64url"))).status, "invalid");
+  assert.equal((await D.readBackup(sealed(header, BACKUP_CHECK, true).toString("base64url"))).status, "invalid");
 
-  const clear = await D.createBackup(codes);
-  const pack = async (obj) => {
-    const z = require("node:zlib").deflateRawSync(Buffer.from(JSON.stringify(obj)));
-    return Buffer.concat([Buffer.from([1, 0]), z]).toString("base64url");
-  };
-  const s = D.randomSalt();
+  const g = D.randomSalt();
   const bad = {
-    "doublon": { evt: "Noël", p: [["Marie", ["Paul"], s], ["marie", ["Paul"], s]] },
-    "se tire soi-même": { evt: "Noël", p: [["Marie", ["Marie"], s]] },
-    "sel absent": { evt: "Noël", p: [["Marie", ["Paul"]]] },
-    "sel invalide": { evt: "Noël", p: [["Marie", ["Paul"], "court"]] },
-    "événement trop long": { evt: "x".repeat(61), p: [["Marie", ["Paul"], s]] },
-    "liste vide": { evt: "Noël", p: [] },
-    "pas une liste": { evt: "Noël", p: "Marie" },
+    "doublon": { evt: "Noël", g, p: [["Marie", ["Paul"]], ["marie", ["Paul"]]] },
+    "se tire soi-même": { evt: "Noël", g, p: [["Marie", ["Marie"]]] },
+    "germe absent": { evt: "Noël", p: [["Marie", ["Paul"]]] },
+    "germe invalide": { evt: "Noël", g: "court", p: [["Marie", ["Paul"]]] },
+    "entrée avec un sel (ancien format)": { evt: "Noël", g, p: [["Marie", ["Paul"], g]] },
+    "nom non textuel": { evt: "Noël", g, p: [[42, ["Paul"]]] },
+    "destinataire non textuel": { evt: "Noël", g, p: [["Marie", [42]]] },
+    "événement non textuel": { evt: 42, g, p: [["Marie", ["Paul"]]] },
+    "événement trop long": { evt: "x".repeat(61), g, p: [["Marie", ["Paul"]]] },
+    "liste vide": { evt: "Noël", g, p: [] },
+    "pas une liste": { evt: "Noël", g, p: "Marie" },
   };
-  for (const [label, obj] of Object.entries(bad)) assert.equal((await D.readBackup(await pack(obj))).status, "invalid", label);
+  assert.equal((await D.readBackup(packBackup({ evt: "Noël", g, p: [["Marie", ["Paul"]]] }))).status, "ok", "la fabrique à la main est juste");
+  for (const [label, obj] of Object.entries(bad)) assert.equal((await D.readBackup(packBackup(obj))).status, "invalid", label);
   // Bombe de décompression : 50 Mo de zéros compressés en quelques ko.
-  const bomb = Buffer.concat([Buffer.from([1, 0]), require("node:zlib").deflateRawSync(Buffer.alloc(50 << 20))]).toString("base64url");
+  const z = require("node:zlib").deflateRawSync(Buffer.alloc(50 << 20));
+  const bomb = sealed(Buffer.concat([Buffer.from([1, 0]), z]), BACKUP_CHECK).toString("base64url");
   assert.equal((await D.readBackup(bomb)).status, "invalid");
-  for (const junk of ["", "abc", "!!!", clear.slice(0, 10), "A".repeat(D.MAX_BACKUP_LENGTH + 1), null, 42]) {
+  for (const junk of ["", "abc", "!!!", "A".repeat(D.MAX_BACKUP_LENGTH + 1), null, 42]) {
     assert.equal((await D.readBackup(junk)).status, "invalid", String(junk).slice(0, 12));
   }
 });
 
 test("sauvegarde : le mot de l'organisateur est conservé", async () => {
   const m = "Budget 20 €\nChez Mamie";
-  const codes = ["Marie", "Paul", "Léa"].map((de, i, all) =>
-    D.encodeResult({ evt: "Noël", de, a: [all[(i + 1) % 3]], t: "nuit", m })
-  );
-  const r = await D.readBackup(await D.createBackup(codes, { password: "x" }), { password: "x" });
+  const { seed, codes } = await sample("nuit", m);
+  const r = await D.readBackup(await D.createBackup(codes, { password: "x", seed }), { password: "x" });
   assert.equal(r.status, "ok");
   assert.equal(r.m, m);
   assert.deepEqual(r.codes.map((c) => c.code), codes);
   // Des liens avec des messages différents ne viennent pas du même tirage.
-  const other = D.encodeResult({ evt: "Noël", de: "Hugo", a: ["Marie"], t: "nuit", m: "Autre" });
-  await assert.rejects(D.createBackup([...codes, other]));
+  const other = D.encodeResult({ evt: "Noël famille Chouette", de: "Zoé", a: ["Marie"], t: "nuit", m: "Autre", s: await D.deriveSalt(seed, "Zoé") });
+  await assert.rejects(D.createBackup([...codes, other], { seed }));
 });
 
 test("sauvegarde : refusée si les liens ne viennent pas d'un même tirage", async () => {
-  const a = sampleCodes();
-  const other = D.encodeResult({ evt: "Autre fête", de: "Zoé", a: ["Marie"], t: "nuit" });
-  await assert.rejects(D.createBackup([...a, other]));
-  await assert.rejects(D.createBackup([a[0], a[0]]));
-  await assert.rejects(D.createBackup([]));
+  const { seed, codes } = await sample();
+  const other = D.encodeResult({ evt: "Autre fête", de: "Zoé", a: ["Marie"], t: "nuit", s: await D.deriveSalt(seed, "Zoé") });
+  await assert.rejects(D.createBackup([...codes, other], { seed }));
+  await assert.rejects(D.createBackup([codes[0], codes[0]], { seed }));
+  await assert.rejects(D.createBackup([], { seed }));
+  // Sans le germe, ou avec celui d'un autre tirage, rien n'est sauvegardé.
+  await assert.rejects(D.createBackup(codes));
+  await assert.rejects(D.createBackup(codes, { seed: (await sample()).seed }));
+  // Un lien au sel aléatoire (pas dérivé du germe) n'appartient pas au tirage.
+  const stray = D.encodeResult({ evt: "Noël famille Chouette", de: "Zoé", a: ["Marie"], t: "nuit" });
+  await assert.rejects(D.createBackup([...codes, stray], { seed }));
 });
 
 test("sauvegarde : un participant ne peut rien en tirer à partir de son lien", async () => {
-  const codes = sampleCodes();
-  const backup = await D.createBackup(codes);
-  // Le lien de Marie ne contient rien de la sauvegarde, et inversement aucune des deux
-  // ne se déduit de l'autre : la sauvegarde contient tous les sels, le lien un seul.
+  const { seed, codes } = await sample();
+  const backup = await D.createBackup(codes, { seed });
+  // Le lien de Marie ne contient rien de la sauvegarde. Il porte son sel, dérivé du germe
+  // à sens unique : il ne permet de retrouver ni le germe ni le lien d'un autre.
   const marie = D.parseLink(codes[0]);
   assert.ok(!backup.includes(codes[0]));
   assert.equal(Object.keys(marie).sort().join(), "a,de,evt,s,t");
@@ -546,15 +641,12 @@ test("doublons : la casse ne distingue pas deux noms", () => {
 });
 
 test("liens abîmés : null, jamais d'exception", () => {
-  const good = D.encodeResult({ evt: "Noël", de: "Marie", a: ["Paul"] });
+  const good = D.encodeResult({ evt: "Noël", de: "Marie", a: ["Paul"], s: "A".repeat(22) });
   const bad = [
-    "", "#", "%%%", "abc", "!!!!", good.slice(0, -3), good + "x",
-    Buffer.from("pas du json").toString("base64url"),
-    Buffer.from(JSON.stringify({ evt: "Noël", de: "Marie" })).toString("base64url"),
-    Buffer.from(JSON.stringify({ evt: "Noël", de: "Marie", a: [] })).toString("base64url"),
-    Buffer.from(JSON.stringify({ evt: "", de: "Marie", a: ["Paul"] })).toString("base64url"),
-    Buffer.from(JSON.stringify({ evt: "Noël", de: "Marie", a: [3] })).toString("base64url"),
-    Buffer.from(JSON.stringify(null)).toString("base64url"),
+    "", "#", "%%%", "abc", "!!!!", good.slice(0, -3), good + "x", good + "xy",
+    Buffer.from("pas un lien").toString("base64url"),
+    Buffer.from(JSON.stringify({ evt: "Noël", de: "Marie", a: ["Paul"] })).toString("base64url"),
+    Buffer.from([1, 0, 1]).toString("base64url"),
     Buffer.from([0xff, 0xfe, 0xfd]).toString("base64url"),
     undefined, null, 42,
   ];

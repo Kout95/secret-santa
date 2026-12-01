@@ -342,7 +342,8 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     for (const l of links) {
       const u = new URL(l.url);
       assert.equal(u.pathname, "/tirage.html");
-      const data = D.decodeResult(u.hash);
+      assert.equal(u.hash, "", "rien après un # : Messenger le couperait");
+      const data = D.decodeResult(u.searchParams.get("c"));
       assert.equal(data.evt, "Noël famille Chouette");
       assert.equal(data.de, l.name);
       assert.equal(data.t, "nuit", "ambiance nuit par défaut");
@@ -407,8 +408,9 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
 
   await t.test("participant : le paquet révèle les noms au clic seulement", async () => {
     const page = await openPage(browser);
-    const mine = links.find((l) => D.decodeResult(new URL(l.url).hash).a.length === 2);
-    const data = D.decodeResult(new URL(mine.url).hash);
+    const code = (url) => new URL(url).searchParams.get("c");
+    const mine = links.find((l) => D.decodeResult(code(l.url)).a.length === 2);
+    const data = D.decodeResult(code(mine.url));
     await page.goto(mine.url);
     assert.equal(await page.evaluate(() => document.querySelector("h1").textContent), "Noël famille Chouette");
     assert.equal(await page.evaluate(() => document.querySelector(".pour").textContent.trim()), `Tirage de ${data.de}`);
@@ -456,7 +458,7 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
   await t.test("participant : le Père Noël sort du paquet, sans rien gêner", async () => {
     const page = await openPage(browser);
     for (const [cas, m] of [["sans mot", undefined], ["avec mot", "Budget 20 €"]]) {
-      await page.goto(base + "tirage.html#" + D.encodeResult({ evt: "Noël", de: "Paul", a: ["Zoé", "Léa"], t: "nuit", m }));
+      await page.goto(base + "tirage.html?c=" + D.encodeResult({ evt: "Noël", de: "Paul", a: ["Zoé", "Léa"], t: "nuit", m }));
       await page.waitFor(() => document.querySelector(".surprise img")?.complete, `${cas} : image chargée`);
       assert.ok(await page.evaluate(() => document.querySelector(".surprise img").naturalWidth > 0), `${cas} : image lisible`);
       // Caché dans le paquet tant qu'il est fermé.
@@ -491,7 +493,7 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
 
   await t.test("participant : sons de l'ouverture", async () => {
     const page = await openPage(browser);
-    const url = base + "tirage.html#" + D.encodeResult({ evt: "Noël", de: "Paul", a: ["Zoé"], t: "nuit" });
+    const url = base + "tirage.html?c=" + D.encodeResult({ evt: "Noël", de: "Paul", a: ["Zoé"], t: "nuit" });
     // play() est remplacé par un relevé : on vérifie ce qui serait joué, sans haut-parleur.
     const espion = () => {
       window.__sons = [];
@@ -515,16 +517,16 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
 
   await t.test("participant : lien abîmé ou vide, sans erreur JavaScript", async () => {
     const page = await openPage(browser);
-    for (const hash of ["#abc", "#%%%", "#" + links[0].url.split("#")[1].slice(0, -6), "#eyJldnQiOjF9"]) {
-      await page.goto(base + "tirage.html" + hash);
-      await page.waitFor(() => document.querySelector("h1")?.textContent === "Ce lien semble abîmé", "message lien abîmé " + hash);
+    const coupe = links[0].url.split("?c=")[1].slice(0, -6); // coupé en route par une messagerie
+    for (const query of ["?c=abc", "?c=%%%", "?c=" + coupe, "?c=eyJldnQiOjF9"]) {
+      await page.goto(base + "tirage.html" + query);
+      await page.waitFor(() => document.querySelector("h1")?.textContent === "Ce lien semble abîmé", "message lien abîmé " + query);
     }
     await page.screenshot("tirage-abime");
-    await page.goto(base + "tirage.html");
-    await page.waitFor(() => document.querySelector("h1")?.textContent === "Aucun tirage dans ce lien", "message lien vide");
-    // Changer le # sur la même page met à jour l'affichage.
-    await page.evaluate((u) => (location.hash = u.split("#")[1]), links[0].url);
-    await page.waitFor(() => document.querySelector(".pour"), "lecture après hashchange");
+    for (const vide of ["", "?c=", "?autre=1"]) {
+      await page.goto(base + "tirage.html" + vide);
+      await page.waitFor(() => document.querySelector("h1")?.textContent === "Aucun tirage dans ce lien", "message lien vide " + vide);
+    }
     assert.deepEqual(page.errors, []);
     await page.close();
   });
@@ -569,9 +571,9 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     await page.evaluate(clickText, "Copier le lien organisateur");
     await page.waitFor(() => window.__copie.length === 1, "lien organisateur copié");
     const orga = await page.evaluate(() => window.__copie[0]);
-    assert.match(orga, /\/index\.html#orga=[A-Za-z0-9_-]+$/);
+    assert.match(orga, /\/index\.html\?orga=[A-Za-z0-9_-]+$/);
     assert.equal(await page.evaluate(leaving), false, "plus d'avertissement une fois la sauvegarde gardée");
-    assert.ok(!orga.includes(originals[0].split("#")[1]), "le lien organisateur ne contient pas les liens en clair");
+    assert.ok(!orga.includes(originals[0].split("?c=")[1]), "le lien organisateur ne contient pas les liens en clair");
 
     // Fichier sans mot de passe : lien organisateur + liens des participants.
     await page.evaluate(clickText, "Télécharger la sauvegarde (.txt)");
@@ -579,7 +581,7 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     const file = await page.evaluate(() => window.__fichiers[0]);
     assert.equal(file.name, "sous-le-sapin-reveillon-des-cousins-sauvegarde.txt");
     assert.match(file.text, /Événement : Réveillon des cousins/);
-    assert.match(file.text, /index\.html#orga=/);
+    assert.match(file.text, /index\.html\?orga=/);
     for (const url of originals) assert.ok(file.text.includes(url), "lien de participant dans le fichier");
 
     // Avec mot de passe : le fichier ne contient plus aucun lien en clair.
@@ -590,7 +592,7 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     await page.evaluate(clickText, "Télécharger la sauvegarde (.txt)");
     await page.waitFor(() => window.__fichiers.length === 2, "fichier chiffré", 15000);
     const fileChiffre = await page.evaluate(() => window.__fichiers[1]);
-    assert.doesNotMatch(fileChiffre.text, /tirage\.html#/, "aucun lien de participant en clair");
+    assert.doesNotMatch(fileChiffre.text, /tirage\.html\?c=/, "aucun lien de participant en clair");
     assert.match(fileChiffre.text, /protégé par un mot de passe/);
     assert.match(fileChiffre.text, /Participants : Marie, Paul, Léa, Hugo, Inès/);
     assert.deepEqual(await page.evaluate(() => JSON.stringify(localStorage)).then((s) => /orga=|tirage\.html/.test(s)), false, "rien dans localStorage");
@@ -601,7 +603,7 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     await p2.goto(orga);
     await p2.waitFor(() => document.querySelectorAll(".lien").length === 5, "liens récupérés");
     assert.deepEqual(await p2.evaluate(() => Alpine.$data(document.querySelector("[x-data]")).links.map((l) => l.url)), originals);
-    assert.equal(await p2.evaluate(() => location.hash), "", "sauvegarde retirée de la barre d'adresse");
+    assert.equal(await p2.evaluate(() => location.search + location.hash), "", "sauvegarde retirée de la barre d'adresse");
     assert.equal(await p2.evaluate(() => getComputedStyle(document.querySelector("form.carte")).display), "none");
     assert.equal(await p2.evaluate(() => document.querySelector("#t-res").textContent.trim()), "Réveillon des cousins");
     assert.doesNotMatch(await p2.evaluate(() => document.body.innerText), /gâtes|→/);
@@ -612,8 +614,7 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     await p2.screenshot("sauvegarde-recuperee");
 
     // Réouverture avec mot de passe : faux, puis bon.
-    await p2.goto(base + "index.html");
-    await p2.evaluate((u) => (location.hash = u.split("#")[1]), orgaChiffre); // collé dans un onglet déjà ouvert
+    await p2.goto(orgaChiffre);
     await p2.waitFor(() => document.querySelector("#mdp-recup"), "demande de mot de passe");
     await p2.screenshot("sauvegarde-mot-de-passe");
     await p2.evaluate(fill, "#mdp-recup", "sapin 2026");
@@ -624,8 +625,16 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     await p2.waitFor(() => document.querySelectorAll(".lien").length === 5, "liens récupérés avec mot de passe", 15000);
     assert.deepEqual(await p2.evaluate(() => Alpine.$data(document.querySelector("[x-data]")).links.map((l) => l.url)), originals);
 
-    // Lien organisateur abîmé.
-    await p2.goto(base + "index.html#orga=" + orga.split("#orga=")[1].slice(0, 20));
+    // Lien organisateur coupé en route (messagerie) : dit tel quel, avant même le mot de passe.
+    for (const coupe of [orga, orgaChiffre]) {
+      await p2.goto(base + "index.html?orga=" + coupe.split("?orga=")[1].slice(0, -20));
+      await p2.waitFor(() => /incomplet/.test(document.querySelector(".recuperation")?.innerText || ""), "lien organisateur coupé");
+      assert.equal(await p2.evaluate(() => document.querySelector("#mdp-recup")), null, "pas de mot de passe demandé pour un lien coupé");
+    }
+    await p2.screenshot("sauvegarde-coupee");
+
+    // Lien organisateur illisible.
+    await p2.goto(base + "index.html?orga=abc");
     await p2.waitFor(() => /abîmé/.test(document.querySelector(".recuperation")?.innerText || ""), "lien organisateur abîmé");
     await p2.evaluate(clickText, "Organiser un nouveau tirage");
     await p2.waitFor(() => getComputedStyle(document.querySelector("form.carte")).display !== "none", "retour au formulaire");
@@ -730,21 +739,21 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     // Un lien « nuit » s'ouvre en nuit même si le visiteur préfère le jour ;
     // basculer sur cette page ne change pas sa préférence enregistrée.
     const nuit = D.encodeResult({ evt: "Noël", de: "Marie", a: ["Paul"], t: "nuit" });
-    await page.goto(base + "tirage.html#" + nuit);
+    await page.goto(base + "tirage.html?c=" + nuit);
     assert.equal(await page.evaluate(theme), "dark");
     await page.evaluate(click, "[data-theme-toggle]");
     assert.equal(await page.evaluate(theme), "light");
     assert.equal(await page.evaluate(saved), "light");
     await page.evaluate(() => localStorage.setItem("sous-le-sapin:theme", "dark"));
     const jour = D.encodeResult({ evt: "Noël", de: "Marie", a: ["Paul"], t: "jour" });
-    await page.goto(base + "tirage.html#" + jour);
+    await page.goto(base + "tirage.html?c=" + jour);
     assert.equal(await page.evaluate(theme), "light");
     await page.evaluate(click, "[data-theme-toggle]");
     assert.equal(await page.evaluate(saved), "dark", "préférence du visiteur intacte");
 
-    // Lien sans ambiance (ancien format) : préférence du visiteur, sinon nuit.
-    const ancien = Buffer.from(JSON.stringify({ evt: "Noël", de: "Marie", a: ["Paul"] })).toString("base64url");
-    await page.goto(base + "tirage.html#" + ancien);
+    // Lien sans ambiance : préférence du visiteur, sinon nuit.
+    const sansAmbiance = D.encodeResult({ evt: "Noël", de: "Marie", a: ["Paul"] });
+    await page.goto(base + "tirage.html?c=" + sansAmbiance);
     assert.equal(await page.evaluate(theme), "dark");
     await page.evaluate(() => localStorage.removeItem("sous-le-sapin:theme"));
     assert.deepEqual(page.errors, []);

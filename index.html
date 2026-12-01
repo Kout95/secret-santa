@@ -252,6 +252,12 @@
             <button type="button" class="bouton bouton-primaire" @click="quitterRecuperation()">Organiser un nouveau tirage</button>
           </div>
         </template>
+        <template x-if="recovery.state === 'truncated'">
+          <div>
+            <p class="aide">Ce lien organisateur est incomplet : il a été coupé ou modifié en route, ce que font certaines messageries avec les liens longs. Copiez-le en entier depuis l'endroit où vous l'avez gardé, ou ouvrez votre fichier de sauvegarde.</p>
+            <button type="button" class="bouton bouton-primaire" @click="quitterRecuperation()">Organiser un nouveau tirage</button>
+          </div>
+        </template>
       </section>
 
       <!-- Liens à envoyer -->
