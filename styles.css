@@ -1373,6 +1373,30 @@ textarea.champ {
   color: var(--titre);
   overflow-wrap: anywhere;
 }
+.son {
+  margin: 4px 0 0;
+}
+.bouton-son {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--texte-doux);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+.bouton-son:hover {
+  color: var(--texte);
+}
+.bouton-son svg {
+  width: 18px;
+  height: 18px;
+}
+
 .noms-caches {
   display: inline-block;
   margin: 0;

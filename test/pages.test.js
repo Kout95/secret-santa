@@ -485,6 +485,43 @@ test("pages dans un navigateur headless", { skip: SKIP, timeout: 120000 }, async
     await page.close();
   });
 
+  await t.test("participant : sons de l'ouverture, coupables et retenus", async () => {
+    const page = await openPage(browser);
+    const url = base + "tirage.html#" + D.encodeResult({ evt: "Noël", de: "Paul", a: ["Zoé"], t: "nuit" });
+    // play() est remplacé par un relevé : on vérifie ce qui serait joué, sans haut-parleur.
+    const espion = () => {
+      window.__sons = [];
+      HTMLMediaElement.prototype.play = function () {
+        window.__sons.push(this.getAttribute("src"));
+        return Promise.resolve();
+      };
+      return true;
+    };
+    const sons = () => window.__sons;
+    await page.goto(url);
+    await page.evaluate(espion);
+    assert.equal(await page.evaluate(() => document.querySelector(".bouton-son").getAttribute("aria-pressed")), "true", "son activé par défaut");
+    await page.evaluate(click, ".paquet");
+    await page.waitFor(() => window.__sons.length === 2, "papier puis cloche", 3000);
+    assert.deepEqual(await page.evaluate(sons), ["sons/ouverture-papier.mp3", "sons/pere-noel-cloche.mp3"]);
+    assert.ok(await page.evaluate(() => [...document.querySelectorAll("audio")].every((a) => !a.loop)), "aucun son ne boucle");
+    await page.waitFor(() => [...document.querySelectorAll("audio")].every((a) => a.readyState >= 1 && a.duration > 0), "fichiers audio lisibles");
+
+    // Son coupé : rien ne joue, et le choix survit au rechargement.
+    await page.waitFor(() => document.querySelector("#destinataires"), "révélation", 4000);
+    await page.evaluate(clickText, "Refermer le paquet");
+    await page.evaluate(click, ".bouton-son");
+    await page.goto(url);
+    await page.evaluate(espion);
+    assert.equal(await page.evaluate(() => document.querySelector(".bouton-son").textContent.trim()), "Son coupé");
+    await page.evaluate(click, ".paquet");
+    await page.waitFor(() => document.querySelector("#destinataires"), "révélation", 4000);
+    assert.deepEqual(await page.evaluate(sons), [], "aucun son quand il est coupé");
+    await page.evaluate(click, ".bouton-son"); // on remet le son pour les tests suivants
+    assert.deepEqual(page.errors, []);
+    await page.close();
+  });
+
   await t.test("participant : lien abîmé ou vide, sans erreur JavaScript", async () => {
     const page = await openPage(browser);
     for (const hash of ["#abc", "#%%%", "#" + links[0].url.split("#")[1].slice(0, -6), "#eyJldnQiOjF9"]) {

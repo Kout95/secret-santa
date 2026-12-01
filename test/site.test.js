@@ -92,6 +92,7 @@ test("les deux pages ont la même CSP stricte, sans script ni style en ligne", (
   assert.ok(csp["script-src"].every((s) => ["'self'", "'unsafe-eval'"].includes(s)), "script-src : origine du site seulement");
   assert.deepEqual(csp["style-src"], ["'self'"], "style-src : origine du site seulement");
   assert.deepEqual(csp["font-src"], ["'self'"], "font-src : origine du site seulement");
+  assert.deepEqual(csp["media-src"], ["'self'"], "media-src : origine du site seulement");
 });
 
 test("aucune donnée de saisie n'est insérée comme HTML par le code", () => {

@@ -15,7 +15,7 @@ ALPINE_SHA256 := 3ed1eed252488921df65e363d6715deb04d7f92aaedb9e52199fdf73cb1e0ad
 
 SCREENSHOT_DIR ?= screenshots
 SITE_DIR ?= _site
-SITE_FILES := index.html tirage.html theme-init.js app.js decor.js draw.js styles.css vendor partage pere-noel.webp
+SITE_FILES := index.html tirage.html theme-init.js app.js decor.js draw.js styles.css vendor partage pere-noel.webp sons
 
 .DEFAULT_GOAL := help
 .PHONY: help setup doctor dev test test-unit test-browser screenshots partage site vendor clean

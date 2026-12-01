@@ -6,6 +6,9 @@ document.addEventListener("alpine:init", () => {
   "use strict";
   const S = window.SousLeSapin;
   const STORAGE_KEY = "sous-le-sapin:saisie:v1";
+  const SON_KEY = "sous-le-sapin:son:v1";
+  // La cloche part quand le Père Noël sort du paquet (animation « sortie » : 0,6 s d'attente).
+  const DELAI_CLOCHE = 600;
   const MAX_K = S.MAX_K;
 
   /* ---------------- Stockage de la saisie (jamais du résultat) ---------------- */
@@ -558,15 +561,23 @@ document.addEventListener("alpine:init", () => {
     ouvert: false,
     revele: false,
     cache: false, // tirage masqué pour montrer la page ; survit à « Refermer », pas à un autre lien
+    son: true, // sons de l'ouverture ; le choix « coupé » est retenu dans le navigateur
     _timer: null,
+    _timerCloche: null,
 
     init() {
+      try {
+        this.son = localStorage.getItem(SON_KEY) !== "coupe";
+      } catch (e) {
+        /* stockage bloqué : son activé */
+      }
       this.lire();
       window.addEventListener("hashchange", () => this.lire());
     },
 
     lire() {
       clearTimeout(this._timer);
+      this.couperSon();
       const hash = window.location.hash.replace(/^#/, "");
       this.vide = hash === "";
       this.data = this.vide ? null : S.decodeResult(hash);
@@ -580,10 +591,40 @@ document.addEventListener("alpine:init", () => {
       }
     },
 
+    /** Joue un son depuis le début ; un refus du navigateur n'est pas une erreur. */
+    jouer(audio) {
+      if (!this.son || !audio) return;
+      try {
+        audio.currentTime = 0;
+        const p = audio.play();
+        if (p && p.catch) p.catch(() => {});
+      } catch (e) {
+        /* audio indisponible : la page marche sans */
+      }
+    },
+
+    couperSon() {
+      clearTimeout(this._timerCloche);
+      for (const a of [this.$refs.sonPapier, this.$refs.sonCloche]) if (a) a.pause();
+    },
+
+    basculerSon() {
+      this.son = !this.son;
+      if (!this.son) this.couperSon();
+      try {
+        if (this.son) localStorage.removeItem(SON_KEY);
+        else localStorage.setItem(SON_KEY, "coupe");
+      } catch (e) {
+        /* stockage bloqué : le choix vaut pour la visite */
+      }
+    },
+
     ouvrir() {
       if (this.ouvert) return;
       this.ouvert = true;
       const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      this.jouer(this.$refs.sonPapier);
+      this._timerCloche = setTimeout(() => this.jouer(this.$refs.sonCloche), reduce ? 0 : DELAI_CLOCHE);
       this._timer = setTimeout(() => {
         this.revele = true;
         this.$nextTick(() => {
@@ -595,6 +636,7 @@ document.addEventListener("alpine:init", () => {
 
     refermer() {
       clearTimeout(this._timer);
+      this.couperSon();
       this.revele = false;
       this.ouvert = false;
     },

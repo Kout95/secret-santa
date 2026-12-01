@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
   <title>Sous le sapin — ton tirage</title>
   <meta name="description" content="Ton tirage de Père Noël secret t'attend dans un paquet. Ouvre-le quand personne ne regarde.">
@@ -122,6 +122,20 @@
             <span class="paquet-libelle" x-show="!ouvert">Révéler</span>
             <span class="paquet-indice" x-show="!ouvert">Ouvre ton paquet quand personne ne regarde.</span>
           </button>
+
+          <!-- Sons de l'ouverture (voir sons/README.md), coupables pour rester discret. -->
+          <audio x-ref="sonPapier" src="sons/ouverture-papier.mp3" preload="auto"></audio>
+          <audio x-ref="sonCloche" src="sons/pere-noel-cloche.mp3" preload="auto"></audio>
+          <p class="son">
+            <button type="button" class="bouton-son" @click="basculerSon()" :aria-pressed="son ? 'true' : 'false'">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/>
+                <path x-show="son" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                <path x-show="!son" d="M16 9l6 6M22 9l-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+              <span x-text="son ? 'Son activé' : 'Son coupé'"></span>
+            </button>
+          </p>
 
           <template x-if="revele">
             <div id="destinataires" class="destinataires" tabindex="-1" aria-live="polite">
